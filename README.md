@@ -1,3 +1,5 @@
+![OLED Engine](github_cover.png)
+
 # OLED Engine
 
 Multi-monitor OLED burn-in protection for Windows: per-category idle dimming and #000000 blackout, custom dimming zones, taskbar/browser dimming, HDR/SDR profile switching, pixel refresh tracking, and game automation.
