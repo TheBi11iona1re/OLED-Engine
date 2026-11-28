@@ -1,15 +1,15 @@
 ﻿; ==============================================================================
-; DesktopIcons.ahk  -  Desktop icon hiding: shell / rename / context-menu detection, smooth fade, icon opacity, re-hide hook
+; DesktopIcons.ahk  -  Desktop icon hiding: shell / rename / context-menu detection, smooth fade, re-hide hook
 ;
 ; Part of OLED Engine. Included by OLED_Engine.ahk (see its "FEATURE MODULES" block);
 ; do not run this file on its own. The code below was moved out of OLED_Engine.ahk unchanged.
 ;
-; Functions (23):
+; Functions (22):
 ;   IsWindowHung, IsShellForeground, IsDesktopHoldActive, IsEditingFileName, IsContextMenuOpen,
 ;   IsPointInDesktopShell, DesktopClickDeselectWatch, DeselectDesktopOnEmptyClick,
 ;   RestoreDesktopIconsImmediate, IsDesktopClick, RunDesktopHideLogic, SafeRun, RunIconHideLogic,
 ;   SetDesktopIconsTarget, StepDesktopIconFade, ApplyDesktopListViewAlpha, IconVisibleAlpha,
-;   SetIconOpacityPct, EnforceDesktopIconAlpha, GetDesktopListViewHwnd, StartDesktopIconWinEventHook,
+;   EnforceDesktopIconAlpha, GetDesktopListViewHwnd, StartDesktopIconWinEventHook,
 ;   DesktopIconWinEventProc, ReassertIconsNow
 ; ==============================================================================
 
@@ -406,24 +406,10 @@ ApplyDesktopListViewAlpha(lvHwnd, alpha) {
     lastAlpha := alpha
 }
 
-; Icon opacity while VISIBLE (Opacity slider: 100% = normal, lower = see-through). Idle = fully hidden (alpha 0).
+; Visible icons are always fully opaque: a see-through (colour-keyed) list cannot draw the desktop selection box.
+; Idle = fully hidden (alpha 0).
 IconVisibleAlpha() {
-    global Icon_Opacity_Pct, Desktop_Hide_Enabled
-    if (!IsSet(Desktop_Hide_Enabled) || !Desktop_Hide_Enabled) {
-        return 255    ; feature off: icons are always fully visible, the Opacity setting is ignored
-    }
-    pct := IsSet(Icon_Opacity_Pct) ? Icon_Opacity_Pct : 100
-    return Round(255 * Max(0, Min(100, pct)) / 100)
-}
-SetIconOpacityPct(pct) {
-    global Icon_Opacity_Pct, IniPath, areDesktopIconsHidden, currentIconAlpha, targetIconAlpha
-    Icon_Opacity_Pct := pct
-    try IniWrite(pct, IniPath, "General", "IconOpacity")
-    if !areDesktopIconsHidden {    ; live preview while icons are showing
-        targetIconAlpha := currentIconAlpha := IconVisibleAlpha()
-        if (lv := GetDesktopListViewHwnd())
-            ApplyDesktopListViewAlpha(lv, currentIconAlpha)
-    }
+    return 255
 }
 ; Re-applies the layered alpha while icons are hidden so Explorer / WorkerW refreshes can't reset visibility
 EnforceDesktopIconAlpha(now := 0, force := false) {

@@ -240,7 +240,7 @@ Mon5_HDR_Paused_Sec           := 10
 Desktop_Hide_Enabled          := false        ; [true / false] Fade desktop icons on idle
 Cursor_Hide_Enabled           := false        ; [true / false] Hide the mouse cursor on idle
 Desktop_Idle_Sec              := 2        ; [Seconds] Idle delay before hiding cursor & fading desktop icons
-Icon_Fade_Ms                  := 197        ; [Milliseconds] Smooth fade speed for desktop icons (0 = instant)
+Icon_Fade_Ms                  := 492        ; [Milliseconds] Smooth fade speed for desktop icons (0 = instant)
 Start_With_Windows            := false        ; [true / false] Launch automatically when signing in to Windows
 Start_Minimized               := false        ; [true / false] Start silently in the system tray without opening Settings
 
@@ -340,7 +340,7 @@ Default_Browser_Processes      := Browser_Processes.Clone()
 ; ==============================================================================
 ; 1. CONSTANTS & DERIVED RUNTIME VALUES
 ; ==============================================================================
-APP_VERSION           := "2.1.1"
+APP_VERSION           := "2.1.2"
 BUILD_ID              := "browser-1"   ; dev build name, keep in step with the newest @CHANGELOG entry
 MAX_MONITORS          := 8
 ExtraDynamicMonCfg    := Map()
@@ -652,8 +652,6 @@ OnMessage(0x031A, OnSettingChangeMsg)   ; [hide-fix-5] WM_THEMECHANGED
 StartDesktopIconWinEventHook()          ; [hide-fix-5] re-hide desktop icons the moment Explorer shows them
 PresetsIniPath := ScriptBasePath ".presets.ini"
 LoadPresetsFromIni()
-Icon_Opacity_Pct := 100
-try Icon_Opacity_Pct := Max(0, Min(100, Integer(IniRead(IniPath, "General", "IconOpacity", 100))))
 BrowserChromeApplySettings()
 StartGameAutomation()
 if (Run_As_Admin && !A_IsAdmin) {
@@ -3987,20 +3985,13 @@ OpenSettingsGui(initialTab := 0) {
         StyleControlTheme(tIconFade, UI_Dark_Mode)
         sldIconFade := g.AddSlider("x" (lay.ix + 74) " y93 w" (lay.colW - 74 - 58) " NoTicks ToolTip +AltSubmit Range0-2000", Icon_Fade_Ms)
         txtIconFade := g.AddText("x" (lay.ix + lay.colW - 54) " y95 w54 +0x100", Icon_Fade_Ms " ms")
-        tIconOpa := g.AddText("x" lay.c2x " y95 w72 +0x100", "Opacity")
-        StyleControlTheme(tIconOpa, UI_Dark_Mode)
-        sldIconOpa := g.AddSlider("x" (lay.c2x + 74) " y93 w" (lay.colW - 74 - 50) " NoTicks ToolTip +AltSubmit Range0-100", Icon_Opacity_Pct)
-        txtIconOpa := g.AddText("x" (lay.c2x + lay.colW - 46) " y95 w46 +0x100", Icon_Opacity_Pct "%")
         StyleControlTheme(sldIconFade, UI_Dark_Mode)
-        StyleControlTheme(sldIconOpa, UI_Dark_Mode)
         sldIconFade.OnEvent("Change", (*) => (txtIconFade.Text := sldIconFade.Value " ms", DllCall("RedrawWindow", "Ptr", sldIconFade.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0101), MarkSettingsDirty()))
-        sldIconOpa.OnEvent("Change", (*) => (txtIconOpa.Text := sldIconOpa.Value "%", SetIconOpacityPct(sldIconOpa.Value), DllCall("RedrawWindow", "Ptr", sldIconOpa.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0101), MarkSettingsDirty()))
         RegisterTip(sldIconFade, "How long desktop icons take to fade out when idle and back in on wake. 0 = instant (no fade).")
-        RegisterTip(sldIconOpa, "How visible desktop icons are when active. Icons fully disappear when idle. 100% = normal, 0% = never visible.")
         RegisterTip(t21, "Idle delay (in seconds) before hiding the mouse cursor and fading out desktop icons.")
         RegisterTip(edtDeskIdle, "Idle delay (in seconds) before hiding the mouse cursor and fading out desktop icons.")
 
-               deskIconCtrls  := [tIconFade, sldIconFade, txtIconFade, tIconOpa, sldIconOpa, txtIconOpa]
+               deskIconCtrls  := [tIconFade, sldIconFade, txtIconFade]
         deskDelayCtrls := [t21, edtDeskIdle, udDesk]
         syncDeskHideState := (markDirty := true) => (
             SetControlsEnabled(deskIconCtrls, !!chkDeskHide.Value),
@@ -4572,6 +4563,15 @@ OpenSettingsGui(initialTab := 0) {
         boxLog := AddSectionBox(g, lay.bx, aboutY, lay.bw, 24 + logEditH + 14, logTitleText, UI_Dark_Mode)
         txtLogTitle := boxLog.title
         changelogEntries := [
+            ["Version", "2.1.2"],
+            ["New", "Diagnostic Self-Test: Added an automated self-test run inside the Ctrl+Alt+H diagnostic report to verify feature functionality."],
+            ["Fixes", "Live Status Process Accuracy: Fixed live status displaying an incorrect line instead of the observed process."],
+            ["Fixes", "Theme Color Freeze & Crash: Fixed an issue where changing any theme color could freeze or crash the app."],
+            ["Fixes", "Unhandled Variable Errors: Fixed unhandled errors caused by unassigned variables in BoxSubclassProc and GaOnListBoxCommand."],
+            ["Fixes", "Desktop Icon Hiding & Fade Logic: Fixed remaining desktop icon hiding and fade behavior issues."],
+            ["Performance", "Core Code Optimization: Applied further code optimizations and runtime stability fixes across the codebase."],
+            ["Improvements", "Clean Monitor Tab Status Output: Updated monitor tab status lines to display clean, deduplicated process names instead of raw debug entries."],
+            ["Improvements", "Desktop Icon Opacity Removal: Removed the desktop icon Opacity setting so visible icons remain fully opaque, as layering breaks the marquee selection box and cannot be worked around under current transparency constraints."],
             ["Version", "2.1.1"],
             ["New", "Diagnostic Self-Test: Added an automated self-test run inside the Ctrl+Alt+H diagnostic report to verify feature functionality."],
             ["Fixes", "Live Status Process Accuracy: Fixed live status displaying an incorrect line instead of the observed process."],
