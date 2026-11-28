@@ -83,23 +83,27 @@ IsStartupRegistryEnabled() {
 
 CleanupOnExit(exitReason, exitCode) {
     if (IsSet(IsGameModeActive) && IsGameModeActive) {
-        ExitGameMode(false)
+        try ExitGameMode(false)
     }
     global hMinimalMonitorIcon, hActiveTrayIcon, hMenuAlertIcon
     global themeBgBrush, themeSurfaceBrush
-    StopWakeMouseHook()
-    try {
-        LongIdleWakeAll()
-        LongIdleWakeAll()
-    }
+    try StopWakeMouseHook()
+    try LongIdleWakeAll()
     DebugLogEvent("OLED Engine stopped (" exitReason ")")
-    RestoreWindowsTaskbarAutoHideOnExit()
-    TaskbarDimming.Shutdown()
-    UnregisterSessionLockHook()
-    UnregisterAllMonitorHotkeys()
-    SaveOledCareState()
-    RestoreDesktopIconsImmediate()
-    RestoreSystemCursors()
+    for fn in [
+        (*) => RestoreWindowsTaskbarAutoHideOnExit(),
+        (*) => TaskbarDimming.Shutdown(),
+        (*) => UnregisterSessionLockHook(),
+        (*) => UnregisterAllMonitorHotkeys(),
+        (*) => SaveOledCareState(),
+        (*) => RestoreDesktopIconsImmediate(),
+        (*) => RestoreSystemCursors()
+    ] {
+        try fn.Call()
+        catch as err {
+            try DebugLogEvent("CleanupOnExit error: " err.Message " (" err.File ":" err.Line ")", "ERROR")
+        }
+    }
     if (hActiveTrayIcon && hActiveTrayIcon != hMinimalMonitorIcon) {
         try DllCall("DestroyIcon", "Ptr", hActiveTrayIcon)
     }

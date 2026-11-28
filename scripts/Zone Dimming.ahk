@@ -198,7 +198,7 @@ class ZoneDimming {
         grp := AddSectionBox(guiObj, x, y, w, boxH, "Monitor Scope && Per-Browser Toolbar Heights", dark)
         ZoneDimming._Controls["Group"] := grp
 
-        cbMonAware := guiObj.AddCheckBox(Format("x{} y{} w{}", x + 14, y + 21, w - 28), "Only dim browser toolbar on monitors with dimming enabled")
+      cbMonAware := guiObj.AddCheckBox(Format("x{} y{} w{}", x + 14, y + 21, w - 28), "Only dim browser toolbar on monitors with dimming enabled")
         cbMonAware.Value := ZoneDimming._DraftMonitorAware
         cbMonAware.OnEvent("Click", (*) => ZoneDimming._OnToggleChanged())
         ZoneDimming._Controls["MonitorAware"] := cbMonAware
@@ -328,10 +328,17 @@ static ApplyTheme() {
         lv.ModifyCol(2, "AutoHdr")    ; re-fit: keeps the last column clear of the vertical scrollbar
     }
 
-    static _OnToggleChanged(*) {
+static _OnToggleChanged(*) {
         c := ZoneDimming._Controls
-        ZoneDimming._DraftMonitorAware := !!c["MonitorAware"].Value
-        ZoneDimming._DraftPerBrowser   := !!c["PerBrowser"].Value
+        if !IsObject(c) {
+            return
+        }
+        if c.Has("MonitorAware") && IsObject(c["MonitorAware"]) {
+            ZoneDimming._DraftMonitorAware := !!c["MonitorAware"].Value
+        }
+        if c.Has("PerBrowser") && IsObject(c["PerBrowser"]) {
+            ZoneDimming._DraftPerBrowser := !!c["PerBrowser"].Value
+        }
         ZoneDimming.SyncUiState()
         ZoneDimming._MarkDirty()
     }

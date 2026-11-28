@@ -23,6 +23,7 @@ SetControlDelay(-1)
 #Include %A_ScriptDir%\scripts\Updater.ahk
 #Include scripts\TaskbarDimming.ahk
 #Include scripts\NeverDim.ahk
+#Include %A_ScriptDir%\scripts\SelfTest.ahk
 #Include scripts\Zone Dimming.ahk
 #Include scripts\PanelZones.ahk
 Browser_Dim_Fade_Ms := 350
@@ -49,6 +50,8 @@ BrowserPreviewFadeMs := 350
 ;   CHANGE Tray "Pause Automation" is now "Pause Dimming" with a submenu: 5 min / 15 min / 30 min / 1 hour (resumes by itself; "Resume dimming now" while paused).   (2026-11-28)
 ;   FIX   Tray menu colour now covers the left tick / icon column too (tray-draw: rows are drawn by the script; Tray_Menu_Custom_Draw := false turns it off). Not tested on a live Windows session when written.   (2026-11-28)
 ;   NEW   Live Status countdown ("Dims in 12 s"): the seconds turn red once 3 s or less are left (live-red-3: the number is its own text control, see ApplyLiveStatusLines).   (2026-11-28)
+;   NEW   Self-Test: the Diagnostic Report (Ctrl+Alt+H) is now a window with a "Run Self-Test" button that checks modules, settings, monitors, dim overlays, desktop icons and cursor hiding and shows PASS / FAIL for each (self-test; see scripts\SelfTest.ahk).   (2026-11-29)
+;   FIX   Never Dim apps no longer stop the idle desktop-icon / cursor hide (never-dim-hide, IdleEngine.ahk). Live Status now names the app that is keeping the screen awake (e.g. "Never dim: brave.exe (running)") instead of listing every window.   (2026-11-29)
 ; ------------------------------------------------------------------------------
 ; BUILD smooth-2   (2026-11-28)   Settings window stutters while it is dragged
 ;   FIX   Dragging the Settings window runs on the script's own thread, so every timer that fired during the drag delayed it.
@@ -132,13 +135,13 @@ Primary_Fade_Ms               := 757        ; [Milliseconds] Smooth fade speed f
 
 ; --- Display Care, Sounds, Theme & Debug Log ---
 UI_Dark_Mode                  := true        ; [true / false] true = Dark Mode, false = Light Mode
-Debug_Log_Enabled             := false        ; [true / false] Default OFF; write live state/context/HDR/dim telemetry to log file
+Debug_Log_Enabled             := true        ; [true / false] Default OFF; write live state/context/HDR/dim telemetry to log file
 Debug_Log_Path                := ""        ; [File path] Custom log file path (blank = logs\debug.log next to the app)
 Sound_Volume_Step             := 1        ; 0, 1, 2, 3 (4 click positions total)
-UI_Custom_Color               := "280D73"        ; [Blank or RRGGBB hex] Custom background color for the menu / Settings UI (blank = plain Dark or Light mode)
+UI_Custom_Color               := "000000"        ; [Blank or RRGGBB hex] Custom background color for the menu / Settings UI (blank = plain Dark or Light mode)
 UI_Accent_Mode                := "custom"        ; ["windows" / "custom"] windows = follow the Windows accent color
 UI_Backdrop                   := "micaalt"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
-UI_Accent_Color               := "2222FF"        ; [RRGGBB hex] used when UI_Accent_Mode is "custom"
+UI_Accent_Color               := "FD8C7A"        ; [RRGGBB hex] used when UI_Accent_Mode is "custom"
 OLED_Refresh_Reminder_Enabled := false        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
 OLED_Refresh_Reminder_Days    := 8        ; [Days] Days part of reminder interval
 OLED_Refresh_Reminder_Hours   := 0        ; [Hours] Hours part of reminder interval
@@ -337,7 +340,7 @@ Default_Browser_Processes      := Browser_Processes.Clone()
 ; ==============================================================================
 ; 1. CONSTANTS & DERIVED RUNTIME VALUES
 ; ==============================================================================
-APP_VERSION           := "2.1.0"
+APP_VERSION           := "2.1.1"
 BUILD_ID              := "browser-1"   ; dev build name, keep in step with the newest @CHANGELOG entry
 MAX_MONITORS          := 8
 ExtraDynamicMonCfg    := Map()
@@ -366,8 +369,12 @@ ZoneDimming.Init(
 
 PanelZones.Init(MarkSettingsDirty)
 
-RING_LOG_MAX          := 50
-RingLogBuffer         := []
+if !IsSet(RING_LOG_MAX) {
+    RING_LOG_MAX := 50
+}
+if !IsSet(RingLogBuffer) {
+    RingLogBuffer := []
+}
 ScriptBasePath        := ConfigDir "\OLED Engine"
 ErrorLogPath          := LogsDir "\errors.log"
 CareStateIniPath      := ScriptBasePath . ".oledcare.ini"
@@ -620,7 +627,7 @@ if DllCall("GetCursorPos", "Ptr", initPt.Ptr) {
     wasOnExtraMonitor := IsPointOnExtraMonitor(lastMouseX, lastMouseY)
 }
 
-PrimaryOverlayGui := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x20 +E0x80000")
+PrimaryOverlayGui := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x20 +E0x80000", "")
 PrimaryOverlayGui.BackColor := "000000"
 
 RegisterAllMonitorHotkeys()
@@ -1630,7 +1637,8 @@ GetLiveStatusLines(monIdx, isPrimary) {
             state .= "    |    Resumes in " Max(1, Ceil((pauseResumeAtTick - A_TickCount) / 60000)) " min"
         }
     } else if IsExcludedProcessRunning() {
-        state := "Paused - a Never Dim app is running"
+        blocker := PresetNeverDimActive() ? "a Never Dim preset is active" : (NeverDim.Why != "" ? NeverDim.Why : "a Never Dim app")
+        state := "Never dim: " blocker
     } else if isPrimary {
         state := isManualBlackoutOn ? "Blackout (manual)" : (isManualPrimaryDimOn ? "Dimmed (manual)" : (isAutoPrimaryDimmed ? "Dimmed (idle)" : "Active"))
     } else {
@@ -1643,10 +1651,6 @@ GetLiveStatusLines(monIdx, isPrimary) {
         remaining := Max(0, Ceil(sec - (A_TickCount - lastTick) / 1000))
         state := "Active    |    Dims in " remaining " s"
         countdown := remaining
-    }
-    if (Debug_Log_Enabled && info.why != "") {
-        state .= "    |    seen: " info.why
-        countdown := -1    ; the extra debug text goes after the number, so keep it as one plain line
     }
     return [line1, "State: " state, countdown]
 }
@@ -2425,10 +2429,11 @@ OnCtlColor(wParam, lParam, msg, hwnd) {
         textColor := RgbToBgr(MixRgb(ThemeBgRgb, ThemeTextRgb, BannerFadeState().prog))
     }
     DllCall("SetTextColor", "Ptr", hdc, "UInt", textColor)
-    if (msg = 0x0133 || msg = 0x0134) {
-        DllCall("SetBkColor", "Ptr", hdc, "UInt", RgbToBgr(ThemeSurfaceRgb))
+  if (msg = 0x0133 || msg = 0x0134) {
+        surfRgb := (ThemeSurfaceRgb = 0x000000) ? 0x121212 : ThemeSurfaceRgb
+        DllCall("SetBkColor", "Ptr", hdc, "UInt", RgbToBgr(surfRgb))
         DllCall("SetBkMode", "Ptr", hdc, "Int", 2)
-        return themeSurfaceBrush
+        return (ThemeSurfaceRgb = 0x000000) ? DllCall("GetStockObject", "Int", 4, "Ptr") : themeSurfaceBrush    ; DKGRAY_BRUSH fallback prevents DWM alpha=0 punch-through on pure black
     }
     DllCall("SetBkColor", "Ptr", hdc, "UInt", RgbToBgr(PaintBgRgb()))
     DllCall("SetBkMode", "Ptr", hdc, "Int", 1)
@@ -2453,9 +2458,13 @@ SkinWindow(hwnd) {
     }
 }
 
+BoxSubclassCb() {
+    static cb := CallbackCreate(BoxSubclassProc, , 6)
+    return cb
+}
+
 SkinControl(hwnd) {
     global HdrSwitchMap
-    static cb := 0
     if DllCall("GetPropW", "Ptr", hwnd, "Str", "OEBoxSkin", "Ptr") {
         return
     }
@@ -2484,22 +2493,18 @@ SkinControl(hwnd) {
                 return
             }
         }
-        if !cb {
-            cb := CallbackCreate(BoxSubclassProc, "Fast", 6)
-        }
         kind := (name = "combobox") ? 1 : (name = "msctls_updown32") ? 2 : (name = "syslistview32") ? 4
             : (name = "msctls_hotkey32") ? 5 : 3
         if (kind = 4) {    ; the white system grid lines cannot be recoloured, so they are switched off
             SendMessage(0x1036, 0x0001, 0, hwnd)    ; LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_GRIDLINES off
         }
-        DllCall("comctl32\SetWindowSubclass", "Ptr", hwnd, "Ptr", cb, "UPtr", 0x424F58, "UPtr", kind)
+        DllCall("comctl32\SetWindowSubclass", "Ptr", hwnd, "Ptr", BoxSubclassCb(), "UPtr", 0x424F58, "UPtr", kind)
     } else {
         return
     }
     DllCall("SetPropW", "Ptr", hwnd, "Str", "OEBoxSkin", "Ptr", 1)
     DllCall("RedrawWindow", "Ptr", hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0401)    ; INVALIDATE | FRAME
 }
-
 OnPushButtonDraw(btnCtrl, lParam) {
     global ThemeBgRgb, ThemeTextRgb, ThemeDisabledRgb, ThemeAccentRgb, HdrSwitchMap
     if HdrSwitchMap.Has(btnCtrl.Hwnd) {    ; the SDR | HDR switch paints itself
@@ -2507,6 +2512,9 @@ OnPushButtonDraw(btnCtrl, lParam) {
     }
     static nmh := (A_PtrSize = 8) ? 24 : 12
     if (NumGet(lParam + nmh, 0, "UInt") != 0x00000001) {    ; CDDS_PREPAINT
+        return 0
+    }
+    if !DllCall("IsWindowVisible", "Ptr", btnCtrl.Hwnd, "Int") {
         return 0
     }
     hdcOff := nmh + A_PtrSize
@@ -2543,8 +2551,20 @@ OnPushButtonDraw(btnCtrl, lParam) {
 }
 
 BoxSubclassProc(hwnd, msg, wParam, lParam, idSubclass, kind) {
+    static inPaint := Map()
+    hasMap := false
+    try hasMap := IsSet(inPaint) && IsObject(inPaint)
+    if !hasMap {
+        inPaint := Map()
+    }
     if (msg = 0x0082) {    ; WM_NCDESTROY
+        if inPaint.Has(hwnd) {
+            inPaint.Delete(hwnd)
+        }
         DllCall("RemovePropW", "Ptr", hwnd, "Str", "OEBoxSkin", "Ptr")
+        result := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "UPtr", wParam, "Ptr", lParam, "Ptr")
+        DllCall("comctl32\RemoveWindowSubclass", "Ptr", hwnd, "Ptr", BoxSubclassCb(), "UPtr", 0x424F58)
+        return result
     }
     if (kind = 1 || kind = 2 || kind = 5) {
         if (msg = 0x0014) {    ; WM_ERASEBKGND
@@ -2553,7 +2573,14 @@ BoxSubclassProc(hwnd, msg, wParam, lParam, idSubclass, kind) {
         if (msg = 0x000F) {    ; WM_PAINT
             ps := Buffer(80, 0)
             hdc := DllCall("BeginPaint", "Ptr", hwnd, "Ptr", ps, "Ptr")
-            try PaintBox(hwnd, hdc, kind)
+            if (!inPaint.Has(hwnd) && DllCall("IsWindowVisible", "Ptr", hwnd, "Int")) {
+                inPaint[hwnd] := true
+                try {
+                    PaintBox(hwnd, hdc, kind)
+                } finally {
+                    try inPaint.Delete(hwnd)
+                }
+            }
             DllCall("EndPaint", "Ptr", hwnd, "Ptr", ps)
             return 0
         }
@@ -2567,7 +2594,11 @@ BoxSubclassProc(hwnd, msg, wParam, lParam, idSubclass, kind) {
     }
     result := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "UPtr", wParam, "Ptr", lParam, "Ptr")
     if (msg = 0x0085 && kind >= 3) {    ; WM_NCPAINT: draw our border over the system one
-        try PaintEditBorder(hwnd)
+        if (!inPaint.Has(hwnd) && DllCall("IsWindowVisible", "Ptr", hwnd, "Int")) {
+            inPaint[hwnd] := true
+            try PaintEditBorder(hwnd)
+            inPaint.Delete(hwnd)
+        }
     }
     if (kind = 5) {
         switch msg {
@@ -2578,7 +2609,7 @@ BoxSubclassProc(hwnd, msg, wParam, lParam, idSubclass, kind) {
     } else if (kind < 3) {
         switch msg {
             ; these can make Windows draw the control directly, so paint over it again
-            case 0x0007, 0x0008, 0x000A, 0x000C, 0x0100, 0x0101, 0x0111, 0x014D, 0x014E, 0x014F, 0x0200, 0x0201, 0x0202, 0x020A, 0x02A3, 0x0469, 0x0471:
+            case 0x0007, 0x0008, 0x000A, 0x0100, 0x0101, 0x014D, 0x014E, 0x014F, 0x0200, 0x0201, 0x0202, 0x020A, 0x02A3, 0x0469, 0x0471:
                 DllCall("InvalidateRect", "Ptr", hwnd, "Ptr", 0, "Int", 0)
         }
     }
@@ -2789,17 +2820,22 @@ PaintEditBorder(hwnd) {
 ShowWithFade(guiObj, opts := "", ms := 160) {
     global ThemeRebuilding, ThemeBackdropActive
     hwnd := guiObj.Hwnd
+    DebugLogEvent("Settings build C: skinning controls", "DEBUG")
     SkinWindow(hwnd)
+    DebugLogEvent("Settings build D: controls skinned", "DEBUG")
     ; Theme rebuilds: no alpha fade (a layered window at alpha 0 leaves boxes/lines unpainted)
-    ; Backdrop (Mica / Acrylic) windows: no fade either, a layered window does not mix with the backdrop
-    if (ThemeRebuilding || ThemeBackdropActive) {
+    ; Backdrop (Mica / Mica Alt / Acrylic) windows: no fade either, a layered window does not mix with the backdrop
+  if (ThemeRebuilding || ThemeBackdropActive) {
         guiObj.Show(opts)
-        ForceFullRepaint(hwnd)
+        DebugLogEvent("Settings build E: window shown, repainting", "DEBUG")
+        ForceFullRepaint(hwnd, !ThemeBackdropActive)
+        DllCall("RedrawWindow", "Ptr", hwnd, "Ptr", 0, "Ptr", 0, "UInt", ThemeBackdropActive ? 0x0181 : 0x0585)
+        DebugLogEvent("Settings build F: repaint done", "DEBUG")
         return
     }
     WinSetTransparent(0, hwnd)
     guiObj.Show(opts)
-    DllCall("RedrawWindow", "Ptr", hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0585)
+    DllCall("RedrawWindow", "Ptr", hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0485)
     start := A_TickCount
     Loop {
         p := Min(1.0, (A_TickCount - start) / ms)
@@ -2818,13 +2854,32 @@ ShowWithFade(guiObj, opts := "", ms := 160) {
 ; [flicker-fix] erase := false repaints without wiping the background first, so already-correct controls do not blink.
 ; Only the first repaint after showing a window needs the erase; the delayed follow-up repaints do not.
 ForceFullRepaint(hwnd, erase := true) {
-    SkinWindow(hwnd)
-    DllCall("RedrawWindow", "Ptr", hwnd, "Ptr", 0, "Ptr", 0, "UInt", erase ? 0x0585 : 0x0181)
-    child := DllCall("GetWindow", "Ptr", hwnd, "UInt", 1, "Ptr")        ; GW_HWNDLAST
-    while child {
-        DllCall("InvalidateRect", "Ptr", child, "Ptr", 0, "Int", erase ? 1 : 0)
-        DllCall("UpdateWindow", "Ptr", child)
-        child := DllCall("GetWindow", "Ptr", child, "UInt", 3, "Ptr")   ; GW_HWNDPREV
+    global ThemeBackdropActive
+    static inRepaint := Map()
+    if (!hwnd || !DllCall("IsWindow", "Ptr", hwnd, "Int") || inRepaint.Has(hwnd)) {
+        return
+    }
+    inRepaint[hwnd] := true
+    doErase := (erase && !ThemeBackdropActive)
+    try {
+        DebugLogEvent("ForceFullRepaint 1/3: SkinWindow", "DEBUG")
+        SkinWindow(hwnd)
+        DebugLogEvent("ForceFullRepaint 2/3: RedrawWindow", "DEBUG")
+        DllCall("RedrawWindow", "Ptr", hwnd, "Ptr", 0, "Ptr", 0, "UInt", doErase ? 0x0485 : 0x0081)
+        DebugLogEvent("ForceFullRepaint 3/3: child loop", "DEBUG")
+        _seenChildren := Map()
+        child := DllCall("GetWindow", "Ptr", hwnd, "UInt", 1, "Ptr")        ; GW_HWNDLAST
+        while child {
+            if _seenChildren.Has(child) {
+                DebugLogEvent(Format("ForceFullRepaint loop broken on child 0x{:X}", child), "DEBUG")
+                break
+            }
+            _seenChildren[child] := true
+            DllCall("InvalidateRect", "Ptr", child, "Ptr", 0, "Int", doErase ? 1 : 0)
+            child := DllCall("GetWindow", "Ptr", child, "UInt", 3, "Ptr")   ; GW_HWNDPREV
+        }
+    } finally {
+        inRepaint.Delete(hwnd)
     }
 }
 
@@ -2928,7 +2983,9 @@ SaveSettingsDeferred() {
         return
     }
     try {
+        DebugLogEvent("Deferred save: start", "DEBUG")
         SaveSettingsToScript()
+        DebugLogEvent("Deferred save: done", "DEBUG")
     } catch as e {
         try DebugLogEvent("Deferred settings save failed: " e.Message " (line " e.Line ")", "ERROR")
     }
@@ -3511,6 +3568,7 @@ OpenSettingsGui(initialTab := 0) {
 
        g := Gui("+DPIScale -MaximizeBox -MinimizeBox" ((UI_Smooth_Paint && !ThemeBackdropActive) ? " +E0x02000000" : ""), "OLED Engine")
         ApplyGuiTheme(g, UI_Dark_Mode)
+        DebugLogEvent("Settings build A: window created and themed", "DEBUG")
         g.MarginX := 16
         g.MarginY := 14
 
@@ -4514,6 +4572,14 @@ OpenSettingsGui(initialTab := 0) {
         boxLog := AddSectionBox(g, lay.bx, aboutY, lay.bw, 24 + logEditH + 14, logTitleText, UI_Dark_Mode)
         txtLogTitle := boxLog.title
         changelogEntries := [
+            ["Version", "2.1.1"],
+            ["New", "Diagnostic Self-Test: Added an automated self-test run inside the Ctrl+Alt+H diagnostic report to verify feature functionality."],
+            ["Fixes", "Live Status Process Accuracy: Fixed live status displaying an incorrect line instead of the observed process."],
+            ["Fixes", "Theme Color Freeze & Crash: Fixed an issue where changing any theme color could freeze or crash the app."],
+            ["Fixes", "Unhandled Variable Errors: Fixed unhandled errors caused by unassigned variables in BoxSubclassProc and GaOnListBoxCommand."],
+            ["Fixes", "Desktop Icon Hiding & Fade Logic: Fixed remaining desktop icon hiding and fade behavior issues."],
+            ["Performance", "Core Code Optimization: Applied further code optimizations and runtime stability fixes across the codebase."],
+            ["Improvements", "Clean Monitor Tab Status Output: Updated monitor tab status lines to display clean, deduplicated process names instead of raw debug entries."],
             ["Version", "2.1.0"],
             ["New", "Backdrop Themes: Added Mica, Mica Alt, and Acrylic window backdrop options."],
             ["New", "Frameless Unified UI & Dynamic Controls: Removed the standard title bar for a unified window theme, with dynamic light mode, dark mode, and custom accent color support across boxes and buttons."],
@@ -4698,12 +4764,17 @@ OpenSettingsGui(initialTab := 0) {
         g.OnEvent("Escape", CloseSettingsGuiFaded)
 
         SettingsGui := g
+        DebugLogEvent("Settings build B: all controls built, about to show", "DEBUG")
+        ; the window is shown BEFORE its live-update timers are armed, so none of them can fire in the middle of Show
+        ShowWithFade(g, "AutoSize Center", 70)
         SetTimer(SyncLiveHdrIndicators, 1500)
         SetTimer(SyncLiveStatusBoxes, 500)
         SetTimer(PollHoverTooltip, 80)
         SyncSettingsLiveRefreshTimer()
         SetTimer(SyncSettingsLiveRefreshTimer, 1000)
-        ShowWithFade(g, "AutoSize Center", 70)
+} catch as err {
+        try DebugLogEvent(Format("OpenSettingsGui error: {} ({}:{})", err.Message, err.File, err.Line), "ERROR")
+        MsgBox(Format("OpenSettingsGui failed:`n{}`n{}:{}", err.Message, err.File, err.Line), "OLED Engine", "Icon!")
     } finally {
         isOpeningSettingsGui := false
         try ProcessSetPriority("BelowNormal")
@@ -5208,6 +5279,9 @@ DoReapplyUiTheme() {
     }
     ThemeReapplyPending := false
     ThemeRebuilding := true
+    ; [freeze-fix] Show / repaint calls pump messages, which lets OTHER timers (cursor hide, idle checks, wake polls...) start in the
+    ; middle of a half-built window and get stuck there. No timer may interrupt the rebuild; they simply run right after it.
+    try Thread("NoTimers")
     try {
         savedTab := 1
         if IsObject(SettingsTabsCtrl) {
@@ -5258,11 +5332,22 @@ DoReapplyUiTheme() {
 
 RepaintThemedWindows() {
     global SettingsGui
-    if IsObject(SettingsGui) {
-        try ForceFullRepaint(SettingsGui.Hwnd, false)
+    static repainting := false
+    if repainting {
+        return
+    }
+    repainting := true
+    try {
+        try Thread("NoTimers")    ; [freeze-fix] same reason as in DoReapplyUiTheme
+        if IsObject(SettingsGui) {
+            DebugLogEvent("Theme repaint: start", "DEBUG")
+            try ForceFullRepaint(SettingsGui.Hwnd, false)
+            DebugLogEvent("Theme repaint: done", "DEBUG")
+        }
+    } finally {
+        repainting := false
     }
 }
-
 CreateEyedropperCursor() {
     w := 32, h := 32
     andMask := Buffer(128, 0xFF)

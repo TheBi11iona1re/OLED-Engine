@@ -281,14 +281,14 @@ MarkAutomationDirty() {
 
 GaOnListBoxCommand(wParam, lParam, msg, hwnd) {
     global AutoUI
-    if !AutoUI.Has("LbGames") {
+    hasAutoUI := false
+    try hasAutoUI := IsSet(AutoUI) && IsObject(AutoUI) && AutoUI.Has("LbGames")
+    if !hasAutoUI {
         return
     }
     lbHwnd := 0
-if (IsSet(AutoUI) && AutoUI.Has("LbGames") && IsObject(AutoUI["LbGames"])) {
     try lbHwnd := AutoUI["LbGames"].Hwnd
-}
-If (lbHwnd && lParam = lbHwnd) {
+    if (lbHwnd && lParam = lbHwnd) {
         notifyCode := (wParam >> 16) & 0xFFFF
         if (notifyCode = 1 || notifyCode = 2) { ; LBN_SELCHANGE or LBN_DBLCLK
             SetTimer(OnTriggerGameSelected, -1)
@@ -587,13 +587,17 @@ GetLiveGsyncLabel() {
 
 GetGsyncControlStatusText() {
     global DraftCfg, AutoCfg, AutoUI
-    if AutoUI.Has("ChkGsync") {
-        gsyncAutoOn := false
-try gsyncAutoOn := !!AutoUI["ChkGsync"].Value
-    } else if DraftCfg.Has("GsyncEnabled") {
+    gsyncAutoOn := false
+    if (IsSet(AutoUI) && IsObject(AutoUI) && AutoUI.Has("ChkGsync")) {
+        try {
+            gsyncAutoOn := !!AutoUI["ChkGsync"].Value
+        } catch {
+            gsyncAutoOn := (IsSet(AutoCfg) && IsObject(AutoCfg) && AutoCfg.Has("GsyncEnabled")) ? !!AutoCfg["GsyncEnabled"] : true
+        }
+    } else if (IsSet(DraftCfg) && IsObject(DraftCfg) && DraftCfg.Has("GsyncEnabled")) {
         gsyncAutoOn := !!DraftCfg["GsyncEnabled"]
     } else {
-        gsyncAutoOn := AutoCfg.Has("GsyncEnabled") ? !!AutoCfg["GsyncEnabled"] : true
+        gsyncAutoOn := (IsSet(AutoCfg) && IsObject(AutoCfg) && AutoCfg.Has("GsyncEnabled")) ? !!AutoCfg["GsyncEnabled"] : true
     }
     return gsyncAutoOn ? "G-Sync control: ON" : "G-Sync control: OFF"
 }

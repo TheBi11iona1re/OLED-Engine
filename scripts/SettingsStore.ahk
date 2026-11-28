@@ -636,6 +636,7 @@ SaveSettingsToScript() {
     global Mon5_SDR_Desktop_Sec, Mon5_SDR_Normal_Sec, Mon5_SDR_Comp_Sec, Mon5_SDR_Paused_Sec, Mon5_HDR_Desktop_Sec, Mon5_HDR_Normal_Sec, Mon5_HDR_Comp_Sec, Mon5_HDR_Paused_Sec
 
     SaveSettingsToIni()
+    DebugLogEvent("Save 1/5: ini written", "DEBUG")
     if (A_IsCompiled)
         return
     global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized
@@ -661,6 +662,7 @@ SaveSettingsToScript() {
             }
         }
 
+        DebugLogEvent("Save 2/5: script read, backups done", "DEBUG")
         SetScriptVar(&code, "Primary_Auto_Enabled",          Primary_Auto_Enabled ? "true" : "false")
         SetScriptVar(&code, "OLED_HDR_SDR_Mode_Enabled",     OLED_HDR_SDR_Mode_Enabled ? "true" : "false")
         SetScriptVar(&code, "Comp_Game_Auto_SDR_Enabled",    Comp_Game_Auto_SDR_Enabled ? "true" : "false")
@@ -752,12 +754,15 @@ SaveSettingsToScript() {
         SetScriptVar(&code, "Mon5_Hotkey",                   Mon5_Hotkey, true)
 
                 ; Safe save: write a temp copy, check it, then swap it in
+        DebugLogEvent("Save 3/5: values replaced in memory", "DEBUG")
         tmpPath := A_ScriptFullPath ".tmp"
         f := FileOpen(tmpPath, "w", "UTF-8")
         f.Write(code)
         f.Close()
+        DebugLogEvent("Save 4/5: temp file written", "DEBUG")
         if (InStr(code, "INTERNAL SCRIPT ENGINE") && FileGetSize(tmpPath) > 1000) {
             FileMove(tmpPath, A_ScriptFullPath, 1)
+            DebugLogEvent("Save 5/5: script file replaced", "DEBUG")
         } else {
             try FileDelete(tmpPath)
             DebugLogEvent("Settings were NOT written to the script (the new copy looked incomplete)", "WARN")

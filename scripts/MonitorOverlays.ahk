@@ -337,7 +337,7 @@ EnsureExtraDimmerGuis(previewMonIdx := 0) {
         }
         MonitorGet(mIdx, &mLeft, &mTop, &mRight, &mBottom)
                 ; Click-only wake: the overlay absorbs the mouse (no hover effects / tooltips / resize cursors from the windows under it) and never takes focus
-        g := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x80000 +E0x08000000" (GetWakeMode(mIdx) = 2 ? "" : " +E0x20"))
+        g := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x80000 +E0x08000000" (GetWakeMode(mIdx) = 2 ? "" : " +E0x20"), "")
         g.BackColor := "000000"
         WinSetTransparent(0, g.Hwnd)
         g.Show("x" mLeft " y" mTop " w" (mRight - mLeft) " h" (mBottom - mTop) " NA")

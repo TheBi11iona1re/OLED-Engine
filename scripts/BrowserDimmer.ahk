@@ -124,7 +124,7 @@ BrowserChromeScan() {
 BrowserChromeCreate(hwnd) {
     oldCtx := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")
     try {
-        ov := Gui("-Caption +ToolWindow -DPIScale +E0x20 +E0x80000 +E0x08000000")
+        ov := Gui("-Caption +ToolWindow -DPIScale +E0x20 +E0x80000 +E0x08000000", "")
         ov.BackColor := "000000"
         DllCall("SetLayeredWindowAttributes", "Ptr", ov.Hwnd, "UInt", 0, "UChar", 0, "UInt", 2)
         DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", ov.Hwnd, "UInt", 3, "Int*", 1, "UInt", 4)    ; no show / hide animation

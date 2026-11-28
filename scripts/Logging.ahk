@@ -12,6 +12,12 @@
 
 PushRingLog(msg, level := "INFO") {
     global RingLogBuffer, RING_LOG_MAX
+    if !IsSet(RING_LOG_MAX) {
+        RING_LOG_MAX := 50
+    }
+    if !IsSet(RingLogBuffer) {
+        RingLogBuffer := []
+    }
     ms := Mod(A_TickCount, 1000)
     stamp := FormatTime(, "yyyy-MM-dd hh:mm:ss") "." Format("{:03}", ms) FormatTime(, " tt")
     entry := stamp " | " SubStr(level "     ", 1, 5) " | " msg
@@ -33,6 +39,15 @@ OpenErrorLogFile() {
 OnScriptRuntimeError(err, mode) {
     global ErrorLogPath, RingLogBuffer, APP_VERSION
     global isAutomationPaused, isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed, Active_HDR_Mode
+    if !IsSet(RingLogBuffer) {
+        RingLogBuffer := []
+    }
+    if !IsSet(APP_VERSION) {
+        APP_VERSION := "unknown"
+    }
+    if !IsSet(ErrorLogPath) {
+        ErrorLogPath := A_ScriptDir "\logs\errors.log"
+    }
 
         ; Only give the cursor / icons back when the script is really about to die, not on every recoverable error
     if (mode = "ExitApp") {
@@ -88,15 +103,18 @@ OnScriptRuntimeError(err, mode) {
 ; Written to a temp file first and then swapped in, so a crash mid-write cannot leave a half-written log.
 PrependToLogFile(path, text) {
     prevCritical := Critical("On")
-    old := ""
-    try old := FileRead(path, "UTF-8")
-    tmp := path ".tmp"
-    try FileDelete(tmp)
-    f := FileOpen(tmp, "w", "UTF-8")
-    f.Write(text old)
-    f.Close()
-    FileMove(tmp, path, 1)
-    Critical(prevCritical)
+    try {
+        old := ""
+        try old := FileRead(path, "UTF-8")
+        tmp := path ".tmp"
+        try FileDelete(tmp)
+        f := FileOpen(tmp, "w", "UTF-8")
+        f.Write(text old)
+        f.Close()
+        FileMove(tmp, path, 1)
+    } finally {
+        Critical(prevCritical)    ; always restored, even if a file call above throws
+    }
 }
 
 GetEffectiveDebugLogPath(overridePath := "") {
@@ -256,5 +274,5 @@ ShowHideDiagnostics() {
     out .= "Keyboard/mouse idle (ms): " A_TimeIdle "`n"
     A_Clipboard := out
     DebugLogEvent("Hide diagnostics: " StrReplace(out, "`n", " | "))
-    MsgBox(out "`n(copied to the clipboard)", "OLED Engine - hide diagnostics", "Iconi")
+    SelfTest.Show(out)    ; report window with a "Run Self-Test" button (scripts\SelfTest.ahk)
 }

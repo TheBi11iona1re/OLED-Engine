@@ -240,13 +240,11 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
     }
 
     if IsExcludedProcessRunning() {
-        ; A "never dim" preset keeps the SCREENS from dimming. Hiding the cursor / desktop icons on idle keeps running.
-        if PresetNeverDimActive() {
-            ResetDimIdleTimers(now)
-            RunDesktopHideLogic(now)
-        } else {
-            ResetAllIdleTimers(now)
-        }
+        ; Never dim keeps the SCREENS from dimming. Hiding the cursor / desktop icons on idle keeps running.
+        ; [never-dim-hide] Presets AND Never Dim apps only keep the screens from dimming. They no longer stop the idle
+        ; cursor / desktop-icon hide (ResetAllIdleTimers used to reset the icon timer every tick, so icons never hid).
+        ResetDimIdleTimers(now)
+        RunDesktopHideLogic(now)
         ClearPrimaryPreDim()
         if isAutoPrimaryDimmed {
             isAutoPrimaryDimmed := false

@@ -58,13 +58,24 @@ SetWakePoll(enable) {
 
 ; Hook-free wake detection. Runs only while something is dimmed or hidden.
 FastWakePoll(resetBaseline := false) {
-    if (!resetBaseline && IsScriptWindowDrag()) {    ; [smooth-2]
-        return
-    }
     global isSessionLocked, areDesktopIconsHidden, lastDesktopIconActiveTick, wakeHookInitX, wakeHookInitY, MANUAL_WAKE_MOVE_PX
     global isManualExtraDimOn, manualExtraMonSet, isAutoExtraDimmed
     static prevIdle := 0, prevL := false, prevR := false, prevX := -99999, prevY := -99999
     static rcL := 0, rcT := 0, rcR := 0, rcB := 0, rectTick := 0
+
+    if !IsSet(rectTick) {
+        prevIdle := 0, prevL := false, prevR := false, prevX := -99999, prevY := -99999
+        rcL := 0, rcT := 0, rcR := 0, rcB := 0, rectTick := 0
+    }
+    if !IsSet(wakeHookInitX) {
+        wakeHookInitX := -99999
+    }
+    if !IsSet(wakeHookInitY) {
+        wakeHookInitY := -99999
+    }
+    if (!resetBaseline && IsScriptWindowDrag()) {    ; [smooth-2]
+        return
+    }
 
     if resetBaseline {
         prevIdle := A_TimeIdle
