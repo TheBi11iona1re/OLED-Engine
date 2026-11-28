@@ -1,0 +1,484 @@
+﻿; ==============================================================================
+; IdleEngine.ahk  -  The main idle loop (CheckIdleActivity) that decides when each monitor dims / blacks out, and the idle timer resets
+;
+; Part of OLED Engine. Included by OLED_Engine.ahk (see its "FEATURE MODULES" block);
+; do not run this file on its own. The code below was moved out of OLED_Engine.ahk unchanged.
+;
+; Functions (5):
+;   ResetDimIdleTimers, CheckIdleActivity, ResetAllIdleTimers, ResetPrimaryIdleTimers,
+;   ResetExtraIdleTimers
+; ==============================================================================
+
+; Like ResetAllIdleTimers, but leaves the cursor / desktop-icon hide timers alone
+ResetDimIdleTimers(now := 0) {
+    global lastPrimaryActiveTick, lastExtraActiveTick, prevTimeIdle, extraMonLastActiveTick, lastCursorInputTick
+    if (now = 0) {
+        now := A_TickCount
+    }
+    lastPrimaryActiveTick := now
+    lastCursorInputTick   := now
+    lastExtraActiveTick   := now
+    prevTimeIdle          := A_TimeIdle
+    Loop GetDetectedMonitorCount() {
+        extraMonLastActiveTick[A_Index] := now
+    }
+}
+
+CheckIdleActivity() {
+    if IsScriptWindowDrag() {    ; [smooth-2]
+        return
+    }
+    global isAutomationPaused, isSessionLocked, isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed
+    global isCursorIdleHidden, areDesktopIconsHidden, isAutoExtraDimmed, isManualExtraDimOn, manualExtraMonSet
+    global extraMonDimmedSet, extraMonLastActiveTick, manualExtraStartTick
+    global extraMonPreDimSet, primaryPreDimAlpha
+    global manualPrimaryStartTick, manualPrimaryAnchorX, manualPrimaryAnchorY
+    static isCompTimerThrottled := false
+
+    if (IsCompGameRunning()) {
+        if (!isCompTimerThrottled) {
+            isCompTimerThrottled := true
+            SetTimer(CheckIdleActivity, 1000)
+        }
+    } else if (isCompTimerThrottled) {
+        isCompTimerThrottled := false
+        SetTimer(CheckIdleActivity, 120)
+    }
+    global lastPrimaryActiveTick, lastDesktopIconActiveTick, lastExtraActiveTick
+    global wasOnExtraMonitor, prevTimeIdle, prevLButtonDown, prevRButtonDown
+    global lastMouseX, lastMouseY, lastGamepadPackets
+    global Primary_Auto_Enabled, Comp_Game_Auto_SDR_Enabled, Extra_Auto_Enabled, Extra_Comp_Game_Auto_SDR, Desktop_Hide_Enabled, Desktop_Idle_Sec
+    global wasCompGameRunning, switchedToSdrForCompGame, lastDebugStateSig
+    global lastCursorInputTick, lastPrimaryRealInputTick, primaryAutoDimTick, lastDisplayChangeTick
+    global lastCursorMoveTick, cursorAnchorX, cursorAnchorY
+    global PRIMARY_POSTDIM_MS, DISPLAY_SETTLE_MS, PRIMARY_REDIM_MS, primaryLastWakeTick
+
+    if isSessionLocked {
+        ; If the unlock message was missed, the whole idle loop would stay off forever. The input desktop is only reachable when really unlocked.
+        static unlockedChecks := 0
+        hDesk := DllCall("OpenInputDesktop", "UInt", 0, "Int", 0, "UInt", 0x100, "Ptr")
+        if hDesk {
+            DllCall("CloseDesktop", "Ptr", hDesk)
+            unlockedChecks += 1
+        } else {
+            unlockedChecks := 0
+        }
+        if (unlockedChecks >= 4 && A_TimeIdle < 1500) {
+            unlockedChecks := 0
+            isSessionLocked := false
+            ResetAllIdleTimers()
+            RestoreSystemCursors()
+            DebugLogEvent("Session looked unlocked while still marked locked - recovered (missed unlock message)")
+        } else {
+            return
+        }
+    }
+
+    now := A_TickCount
+
+    ; Keep desktop icons hidden even if Explorer / WorkerW refreshes and resets their layered alpha
+        SafeRun(EnforceDesktopIconAlpha.Bind(now), "icon enforce")
+    SafeRun(ExtraOverlayFailsafe.Bind(now), "overlay failsafe")
+
+    compRunningNow := IsCompGameRunning()
+    if (compRunningNow && !wasCompGameRunning) {
+        DebugLogEvent("Competitive game detected" (Comp_Game_Auto_SDR_Enabled ? " - switching to SDR if Monitor 1 is in HDR" : ""))
+        switchedToSdrForCompGame := false
+        if (Comp_Game_Auto_SDR_Enabled && IsPrimaryDisplayHdrEnabled()) {
+            SetWindowsPrimaryHdrState(false)
+            switchedToSdrForCompGame := true
+            SetupTrayMenu()
+            SyncLiveHdrIndicators()
+        }
+        priIdx := MonitorGetPrimary()
+        Loop GetDetectedMonitorCount() {
+            if (A_Index != priIdx && GetExtraMonSetting(A_Index, "CompAutoSdr") && GetMonitorHdrInfo(A_Index).enabled) {
+                SetMonitorHdrState(A_Index, false)
+            }
+        }
+        SyncLiveHdrIndicators()
+    } else if (!compRunningNow && wasCompGameRunning) {
+        DebugLogEvent("Competitive game closed")
+        if switchedToSdrForCompGame {
+            switchedToSdrForCompGame := false
+        }
+    }
+    wasCompGameRunning := compRunningNow
+
+    curX := lastMouseX
+    curY := lastMouseY
+    hasCursorPos := false
+    pt := Buffer(8, 0)
+    if DllCall("GetCursorPos", "Ptr", pt.Ptr) {
+        curX := NumGet(pt, 0, "Int")
+        curY := NumGet(pt, 4, "Int")
+        hasCursorPos := true
+    }
+
+ static prevExtraBtnsDown := false
+    lBtnDown := GetKeyState("LButton", "P")
+    rBtnDown := GetKeyState("RButton", "P")
+    extraBtnsDown := GetKeyState("MButton", "P") || GetKeyState("XButton1", "P") || GetKeyState("XButton2", "P")
+    lJustPressed := lBtnDown && !prevLButtonDown
+    rJustPressed := rBtnDown && !prevRButtonDown
+    mouseClicked := lJustPressed || rJustPressed || (extraBtnsDown && !prevExtraBtnsDown)
+    prevLButtonDown := lBtnDown
+    prevRButtonDown := rBtnDown
+    prevExtraBtnsDown := extraBtnsDown
+
+    curTimeIdle := A_TimeIdle
+    inputHappened := (curTimeIdle < prevTimeIdle) || mouseClicked
+    prevTimeIdle := curTimeIdle
+
+    if (!inputHappened && IsGamepadActive(&lastGamepadPackets)) {
+        inputHappened := true
+    }
+
+    mouseMoved := hasCursorPos && (curX != lastMouseX || curY != lastMouseY)
+    onExtraNow := hasCursorPos ? IsPointOnExtraMonitor(curX, curY) : false
+    activeExtraMon := hasCursorPos ? GetExtraMonitorAtPoint(curX, curY) : 0
+
+    ; Display / HDR topology changes can nudge the cursor without any user input -> ignore those moves
+    displaySettling := (now - lastDisplayChangeTick) < DISPLAY_SETTLE_MS
+    spuriousMove    := mouseMoved && !inputHappened && displaySettling
+    activity        := inputHappened || (mouseMoved && !spuriousMove)
+
+    ; Cursor-hide timer: only a real mouse move (more than 2 px from where it last counted) or a click keeps the cursor on screen.
+    ; Typing, controllers, sensor jitter and background programs that poke the idle timer no longer bring it back.
+    if (hasCursorPos && (Abs(curX - cursorAnchorX) > 6 || Abs(curY - cursorAnchorY) > 6)) {
+        cursorAnchorX := curX
+        cursorAnchorY := curY
+        if !spuriousMove {
+            lastCursorMoveTick := now
+        }
+    }
+    if mouseClicked {
+        lastCursorMoveTick := now
+    }
+
+    if isManualBlackoutOn {
+        ; Activity on Monitors 2-5 is tracked per monitor and never wakes the Monitor 1 blackout
+        if (activity && onExtraNow) {
+            lastCursorInputTick := now
+            lastExtraActiveTick := now
+            if (activeExtraMon >= 2) {
+                extraMonLastActiveTick[activeExtraMon] := now
+            }
+        }
+ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClicked, mouseMoved && !spuriousMove)
+        ProcessManualPrimaryWake(now, hasCursorPos, curX, curY, onExtraNow, inputHappened, mouseClicked)
+        if hasCursorPos {
+            lastMouseX := curX
+            lastMouseY := curY
+        }
+        wasOnExtraMonitor := onExtraNow
+        ; [hide-fix-4] This branch used to return before the idle hide ran, so the desktop icons (and the idle cursor hide)
+        ; were never handled during a manual blackout. Run it here too, unless automation is paused.
+        if !isAutomationPaused {
+            RunDesktopHideLogic(now)
+        }
+        UpdateCursorVisibility()
+        return
+    }
+
+    desktopClickedNow := hasCursorPos && IsDesktopClick(lJustPressed, false, rJustPressed, false, curX, curY)
+    if (desktopClickedNow && areDesktopIconsHidden) {
+        lastDesktopIconActiveTick := now
+        RestoreDesktopIconsImmediate()
+    }
+
+    kbOnly := inputHappened && !mouseMoved && !mouseClicked
+    kbPoint := (kbOnly && GetForegroundWindowPoint(&kbPx, &kbPy))
+    if activity {
+        lastCursorInputTick  := now
+
+        if kbPoint {
+            ; [kb-wake] typing counts for the monitor holding the active window, not the one under the mouse pointer
+            if IsPointOnExtraMonitor(kbPx, kbPy) {
+                lastExtraActiveTick := now
+                kbMon := GetExtraMonitorAtPoint(kbPx, kbPy)
+                if (kbMon >= 2) {
+                    extraMonLastActiveTick[kbMon] := now
+                }
+            } else {
+                lastPrimaryActiveTick    := now
+                lastPrimaryRealInputTick := now
+            }
+        } else if (onExtraNow || wasOnExtraMonitor) {
+            lastExtraActiveTick := now
+                        if (activeExtraMon >= 2) {
+                ; A dimmed monitor only counts input of the type its Wake dropdown allows
+                if (!extraMonDimmedSet.Has(activeExtraMon) || WakeEventAllowed(activeExtraMon, mouseClicked, mouseMoved && !spuriousMove)) {
+                    extraMonLastActiveTick[activeExtraMon] := now
+                }
+            }
+            if (!onExtraNow && wasOnExtraMonitor && !inputHappened) {
+                lastPrimaryActiveTick    := now
+                lastPrimaryRealInputTick := now
+            }
+        } else {
+            lastPrimaryActiveTick    := now
+            lastPrimaryRealInputTick := now
+        }
+    }
+
+    if hasCursorPos {
+        lastMouseX := curX
+        lastMouseY := curY
+    }
+    wasOnExtraMonitor := onExtraNow
+    UpdateCursorVisibility()
+
+; Per-monitor manual wake: each dimmed monitor only wakes from mouse move/click on that monitor
+    ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClicked, mouseMoved && !spuriousMove)
+    if ProcessManualPrimaryWake(now, hasCursorPos, curX, curY, onExtraNow, inputHappened, mouseClicked) {
+        return
+    }
+
+    if isAutomationPaused {
+        return
+    }
+
+    if IsExcludedProcessRunning() {
+        ; A "never dim" preset keeps the SCREENS from dimming. Hiding the cursor / desktop icons on idle keeps running.
+        if PresetNeverDimActive() {
+            ResetDimIdleTimers(now)
+            RunDesktopHideLogic(now)
+        } else {
+            ResetAllIdleTimers(now)
+        }
+        ClearPrimaryPreDim()
+        if isAutoPrimaryDimmed {
+            isAutoPrimaryDimmed := false
+            if (!isManualBlackoutOn && !isManualPrimaryDimOn) {
+                StartPrimaryOverlayFade(0)
+            }
+            UpdateCursorVisibility()
+        }
+        if (isAutoExtraDimmed || extraMonDimmedSet.Count > 0 || extraMonPreDimSet.Count > 0) {
+            isAutoExtraDimmed := false
+            extraMonDimmedSet := Map()
+            extraMonPreDimSet := Map()
+            if (!isManualExtraDimOn && manualExtraMonSet.Count = 0) {
+                StartExtraFade(0)
+            }
+        }
+        return
+    }
+
+    snap := GetForegroundWindowSnapshot()
+    monCtxMap := GetAllMonitorContexts(snap)
+    priCtx := GetPrimaryContext(snap)
+    extSummary := MonCtxSummary()
+
+    hdrNow := IsPrimaryDisplayHdrEnabled()
+    stateSig := priCtx "/" extSummary "/" (hdrNow ? "1" : "0")
+    if (stateSig != lastDebugStateSig) {
+        lastDebugStateSig := stateSig
+        DebugLogEvent("Activity changed - Monitor 1: " FriendlyCtx(priCtx) " | other monitors: " extSummary " | HDR: " OnOff(hdrNow) " | foreground app: " (snap.exe != "" ? snap.exe : "none"))
+    }
+
+    movieMons := GetMoviePlayingMonitorsCached()
+    priIdx := MonitorGetPrimary()
+
+    if (priCtx = "movie_playing" || (movieMons.Has(priIdx) && priCtx != "movie_paused")) {
+        lastPrimaryActiveTick     := now
+        lastDesktopIconActiveTick := now
+    }
+    for monIdx, _ in movieMons {
+        ; A monitor whose own window is a PAUSED video must not be kept awake by a stale "playing" reading
+        if (monCtxMap.Has(monIdx) && monCtxMap[monIdx].ctx = "movie_paused") {
+            continue
+        }
+        if (monIdx = priIdx) {
+            lastPrimaryActiveTick     := now
+            lastDesktopIconActiveTick := now
+        } else {
+            lastExtraActiveTick := now
+            extraMonLastActiveTick[monIdx] := now
+        }
+    }
+
+    RunDesktopHideLogic(now)
+
+    ; Windows native taskbar auto-hide is controlled via SyncWindowsTaskbarAutoHide()
+    activePrimaryAlphaCap := GetActivePrimaryDimAlpha()
+    priTimeoutSec := GetPrimaryTimeoutSeconds(priCtx)
+    if (!Primary_Auto_Enabled || activePrimaryAlphaCap = 0 || priTimeoutSec <= 0) {
+        ClearPrimaryPreDim()
+        if isAutoPrimaryDimmed {
+            isAutoPrimaryDimmed := false
+            if (!isManualBlackoutOn && !isManualPrimaryDimOn) {
+                StartPrimaryOverlayFade(0)
+            }
+            UpdateCursorVisibility()
+            SetupTrayMenu()
+        }
+    } else if !isManualPrimaryDimOn {
+        primaryIdleLimitMs := priTimeoutSec * 1000
+        primaryIdleElapsed := now - lastPrimaryActiveTick
+        displaySettling    := (now - lastDisplayChangeTick) < DISPLAY_SETTLE_MS
+
+        if (primaryIdleElapsed >= primaryIdleLimitMs) {
+            ; Do not start a dim in the middle of a display / HDR transition
+            if (!isAutoPrimaryDimmed && !displaySettling && (now - primaryLastWakeTick) > PRIMARY_REDIM_MS) {
+                isAutoPrimaryDimmed := true
+                primaryPreDimAlpha  := 0
+                primaryAutoDimTick  := now
+                StartPrimaryOverlayFade(activePrimaryAlphaCap)
+                UpdateCursorVisibility()
+                NotifyDimEvent()
+                LogPrimaryDim("no activity for " Round(primaryIdleElapsed / 1000) "s (" FriendlyCtx(priCtx) ")", true)
+                SetupTrayMenu()
+            }
+        } else if isAutoPrimaryDimmed {
+            ; Wake only on activity that happened AFTER the dim. A longer timeout after a context change,
+            ; a stale timer, or a display / HDR transition alone must not wake (or bounce) Monitor 1.
+            postDimSettling := (now - primaryAutoDimTick) < PRIMARY_POSTDIM_MS
+            realWake        := (lastPrimaryRealInputTick > primaryAutoDimTick)
+            mediaWake       := (priCtx = "movie_playing")
+            timerWake       := (lastPrimaryActiveTick > primaryAutoDimTick) && !displaySettling
+            ; Move / Click modes are handled by the 40 ms wake poll (TriggerInstantWake); only Both wakes here from any input
+            inputWakeOk := (GetWakeMode(MonitorGetPrimary()) = 3) && (realWake || timerWake)
+            if (!postDimSettling && (inputWakeOk || mediaWake)) {
+                isAutoPrimaryDimmed := false
+                StartPrimaryOverlayFade(0)
+                UpdateCursorVisibility()
+                NotifyWakeEvent()
+                LogPrimaryWake(realWake ? "keyboard / mouse / controller input" : (mediaWake ? "a video started playing" : "activity on Monitor 1"))
+                SetupTrayMenu()
+            }
+        } else {
+            ; [gentle] heads-up: a few seconds before the full dim the screen drops partway. Any activity resets the idle timer,
+            ; which takes the pre-dim straight back out (the wake poll does it within ~40 ms). Never during competitive games.
+            preMs := (GetGentleDim(MonitorGetPrimary()) && !compRunningNow) ? Min(GENTLE_LEAD_MS, primaryIdleLimitMs // 2) : 0
+            if (preMs > 0 && primaryIdleElapsed >= primaryIdleLimitMs - preMs && !displaySettling) {
+                primaryPreDimAlpha := Max(1, Round(activePrimaryAlphaCap * GENTLE_LEVEL))
+                StartPrimaryOverlayFade(primaryPreDimAlpha)
+            } else {
+                ClearPrimaryPreDim()
+            }
+        }
+    }
+
+    monCount := GetDetectedMonitorCount()
+    priIdx := MonitorGetPrimary()
+    if (monCount > 1 && IsAnyExtraMonAutoEnabled() && !isManualExtraDimOn && manualExtraMonSet.Count = 0) {
+        desiredDimSet := Map()
+        desiredPreSet := Map()
+        Loop monCount {
+            mIdx := A_Index
+            if (mIdx = priIdx || !GetExtraMonSetting(mIdx, "Auto")) {
+                continue
+            }
+            if (GetEffectiveExtraMonAlpha(mIdx) <= 0) {
+                continue
+            }
+            mTimeoutSec := GetEffectiveExtraMonTimeoutSec(mIdx, GetMonitorContext(mIdx, snap))
+            if (mTimeoutSec <= 0) {
+                continue
+            }
+            if !extraMonLastActiveTick.Has(mIdx) {
+                extraMonLastActiveTick[mIdx] := lastExtraActiveTick
+            }
+            mTimeoutMs := mTimeoutSec * 1000
+            mElapsed := now - extraMonLastActiveTick[mIdx]
+            if (mElapsed >= mTimeoutMs) {
+                desiredDimSet[mIdx] := true
+            } else if (GetGentleDim(mIdx) && !compRunningNow && !displaySettling && GetWakeMode(mIdx) != 2
+                && mElapsed >= mTimeoutMs - Min(GENTLE_LEAD_MS, mTimeoutMs // 2)) {
+                ; [gentle] heads-up (skipped on click-only monitors: their overlay would swallow the click)
+                desiredPreSet[mIdx] := true
+            }
+        }
+
+        changedSet := (desiredDimSet.Count != extraMonDimmedSet.Count)
+        if !changedSet {
+            for k, _ in desiredDimSet {
+                if !extraMonDimmedSet.Has(k) {
+                    changedSet := true
+                    break
+                }
+            }
+        }
+
+        preChanged := !SameKeySet(desiredPreSet, extraMonPreDimSet)
+        if (changedSet || preChanged) {
+            wasAnyDim := isAutoExtraDimmed
+            if changedSet {
+                DebugLogEvent(desiredDimSet.Count > 0 ? ("Idle - dimming " MonListText(desiredDimSet)) : "Activity - other monitors woke up")
+                extraMonDimmedSet := desiredDimSet
+                isAutoExtraDimmed := (desiredDimSet.Count > 0)
+            }
+            extraMonPreDimSet := desiredPreSet
+            if (isAutoExtraDimmed || extraMonPreDimSet.Count > 0) {
+                StartExtraFade(GetActiveExtraDimAlpha())
+                if (isAutoExtraDimmed && !wasAnyDim) {
+                    NotifyDimEvent()
+                }
+            } else {
+                StartExtraFade(0)
+                if wasAnyDim {
+                    NotifyWakeEvent()
+                }
+            }
+            if changedSet {
+                SetupTrayMenu()
+            }
+        }
+    } else {
+        if (extraMonPreDimSet.Count > 0) {    ; [gentle] the auto-dim conditions ended (auto turned off, manual dim started...): drop any heads-up
+            extraMonPreDimSet := Map()
+            StartExtraFade((isAutoExtraDimmed || isManualExtraDimOn || manualExtraMonSet.Count > 0) ? GetActiveExtraDimAlpha() : 0)
+        }
+        if (isAutoExtraDimmed && (monCount <= 1 || !IsAnyExtraMonAutoEnabled())) {
+            isAutoExtraDimmed := false
+            extraMonDimmedSet := Map()
+            if (!isManualExtraDimOn && manualExtraMonSet.Count = 0) {
+                StartExtraFade(0)
+            }
+            SetupTrayMenu()
+        }
+    }
+}
+
+ResetAllIdleTimers(now := 0) {
+    global lastPrimaryActiveTick, lastDesktopIconActiveTick, lastExtraActiveTick, prevTimeIdle, extraMonLastActiveTick, lastCursorInputTick, lastCursorMoveTick
+    if (now = 0) {
+        now := A_TickCount
+    }
+    lastPrimaryActiveTick     := now
+    lastCursorInputTick       := now
+    lastCursorMoveTick        := now
+    lastDesktopIconActiveTick := now
+    lastExtraActiveTick       := now
+    prevTimeIdle              := A_TimeIdle
+    Loop GetDetectedMonitorCount() {
+        extraMonLastActiveTick[A_Index] := now
+    }
+}
+
+; Resets only Monitor 1 / cursor / desktop-icon idle timers (Monitors 2-5 untouched)
+ResetPrimaryIdleTimers(now := 0) {
+    global lastPrimaryActiveTick, lastDesktopIconActiveTick, prevTimeIdle, lastCursorInputTick, lastCursorMoveTick
+    if (now = 0) {
+        now := A_TickCount
+    }
+    lastPrimaryActiveTick     := now
+    lastCursorInputTick       := now
+    lastCursorMoveTick        := now
+    lastDesktopIconActiveTick := now
+    prevTimeIdle              := A_TimeIdle
+}
+
+; Resets only Monitors 2-5 idle timers (Monitor 1 / icons untouched)
+ResetExtraIdleTimers(now := 0) {
+    global lastExtraActiveTick, extraMonLastActiveTick
+    if (now = 0) {
+        now := A_TickCount
+    }
+    lastExtraActiveTick := now
+    Loop GetDetectedMonitorCount() {
+        extraMonLastActiveTick[A_Index] := now
+    }
+}
