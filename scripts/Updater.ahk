@@ -46,55 +46,62 @@ InitUpdater() {
 ; silent = true: never shows a dialog, only a tray notice when something newer exists.
 CheckForUpdates(silent := false) {
     global UPDATE_REPO, APP_VERSION
-
-    if InStr(UPDATE_REPO, "YOUR_GITHUB") {
-        SetUpdateStatus("Updates are not set up yet")
-        if !silent {
-            MsgBox("Updates are not set up yet.`n`nOpen scripts\Updater.ahk and set UPDATE_REPO to your GitHub repository.", "Check for Updates", "Iconi")
-        }
+    static busy := false
+    if busy {
         return
     }
-
-    SetUpdateStatus("Checking...")
+    busy := true
     try {
-        info := FetchLatestRelease()
-    } catch as err {
-        SetUpdateStatus("Could not check for updates")
-        if !silent {
-            MsgBox("Could not check for updates:`n" err.Message, "Check for Updates", "Icon!")
+        if InStr(UPDATE_REPO, "YOUR_GITHUB") {
+            SetUpdateStatus("Updates are not set up yet")
+            if !silent {
+                MsgBox("Updates are not set up yet.`n`nOpen scripts\Updater.ahk and set UPDATE_REPO to your GitHub repository.", "Check for Updates", "Iconi")
+            }
+            return
         }
-        return
-    }
 
-    if !IsNewerVersion(info["version"], APP_VERSION) {
-        SetUpdateStatus("You're on the latest version (v" APP_VERSION ") - checked " FormatTime(, "HH:mm"))
-        if !silent {
-            MsgBox("You're up to date (v" APP_VERSION ").", "Check for Updates", "Iconi")
+        SetUpdateStatus("Checking...")
+        try {
+            info := FetchLatestRelease()
+        } catch as err {
+            SetUpdateStatus("Could not check for updates")
+            if !silent {
+                MsgBox("Could not check for updates:`n" err.Message, "Check for Updates", "Icon!")
+            }
+            return
         }
-        return
-    }
 
-    SetUpdateStatus("Version " info["version"] " is available")
-    if silent {
-        try TrayTip("Version " info["version"] " is available. Open Settings > Help / About and click Check for Updates.", "OLED Engine", 1)
-        return
-    }
-
-    page := "https://github.com/" UPDATE_REPO "/releases/latest"
-    head := "Version " info["version"] " is available (you have v" APP_VERSION ")."
-    if (!A_IsCompiled || info["url"] = "") {
-        if (MsgBox(head "`n`nOpen the download page?", "Check for Updates", "YesNo Iconi") = "Yes") {
-            Run(page)
+        if !IsNewerVersion(info["version"], APP_VERSION) {
+            SetUpdateStatus("You're on the latest version (v" APP_VERSION ") - checked " FormatTime(, "HH:mm"))
+            if !silent {
+                MsgBox("You're up to date (v" APP_VERSION ").", "Check for Updates", "Iconi")
+            }
+            return
         }
-        return
-    }
 
-    if (MsgBox(head "`n`nInstall it now? OLED Engine will restart. Your settings are kept.", "Check for Updates", "YesNo Iconi") != "Yes") {
-        return
+        SetUpdateStatus("Version " info["version"] " is available")
+        if silent {
+            try TrayTip("Version " info["version"] " is available. Open Settings > Help / About and click Check for Updates.", "OLED Engine", 1)
+            return
+        }
+
+        page := "https://github.com/" UPDATE_REPO "/releases/latest"
+        head := "Version " info["version"] " is available (you have v" APP_VERSION ")."
+        if (!A_IsCompiled || info["url"] = "") {
+            if (MsgBox(head "`n`nOpen the download page?", "Check for Updates", "YesNo Iconi") = "Yes") {
+                Run(page)
+            }
+            return
+        }
+
+        if (MsgBox(head "`n`nInstall it now? OLED Engine will restart. Your settings are kept.", "Check for Updates", "YesNo Iconi") != "Yes") {
+            return
+        }
+        InstallUpdate(info)
+    } finally {
+        busy := false
     }
-    InstallUpdate(info)
 }
-
 ; Returns Map("version", "url", "hash"). Throws on any network / parsing problem.
 FetchLatestRelease() {
     global UPDATE_REPO, UPDATE_ASSET_NAME

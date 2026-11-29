@@ -55,7 +55,6 @@ SetWakePoll(enable) {
     }
     SetTimer(FastWakePoll, enable ? 40 : 0)
 }
-
 ; Hook-free wake detection. Runs only while something is dimmed or hidden.
 FastWakePoll(resetBaseline := false) {
     global isSessionLocked, areDesktopIconsHidden, lastDesktopIconActiveTick, wakeHookInitX, wakeHookInitY, MANUAL_WAKE_MOVE_PX
@@ -77,8 +76,8 @@ FastWakePoll(resetBaseline := false) {
         return
     }
 
-    if resetBaseline {
-        prevIdle := A_TimeIdle
+ if resetBaseline {
+        prevIdle := A_TimeIdlePhysical
         prevL := GetKeyState("LButton", "P")
         prevR := GetKeyState("RButton", "P")
         pt0 := Buffer(8, 0)
@@ -104,7 +103,7 @@ FastWakePoll(resetBaseline := false) {
 
     ; [hide-fix-4] Keep the pointer hidden / shown in step with where it is every 40 ms (the idle loop only runs every 120 ms,
     ; every 1 s during competitive games), and put hidden desktop icons back to hidden quickly if Explorer showed them again.
-        SafeRun(UpdateCursorVisibility, "cursor visibility")
+    SafeRun(UpdateCursorVisibility, "cursor visibility")
     SafeRun(CursorHideGuard, "cursor guard")
     SafeRun(EnforceDesktopIconAlpha.Bind(now), "icon enforce")
 
@@ -137,7 +136,7 @@ FastWakePoll(resetBaseline := false) {
         RestoreDesktopIconsImmediate()
     }
 
-    idleNow := A_TimeIdle
+  idleNow := A_TimeIdlePhysical
     idleDropped := (idleNow < prevIdle)
     prevIdle := idleNow
     samePos := (curX = prevX && curY = prevY)
@@ -150,23 +149,24 @@ FastWakePoll(resetBaseline := false) {
         wakeHookInitX := curX
         wakeHookInitY := curY
         if !onPrimary {
-        CursorRevealTick(true)
+            CursorRevealTick(true)
             ; Secondary monitor: a click always wakes. Plain mouse movement also wakes a MANUALLY dimmed / blacked-out monitor
             ; (the grace window and the move threshold keep jitter from doing it).
             if (lPress || rPress) {
                 TriggerInstantWake(curX, curY, true, false)
-                        } else if (isManualExtraDimOn || manualExtraMonSet.Count > 0 || isAutoExtraDimmed) {
+            } else if (isManualExtraDimOn || manualExtraMonSet.Count > 0 || isAutoExtraDimmed) {
                 TriggerInstantWake(curX, curY, false, false)
             }
-                } else {
+        } else {
             CursorRevealTick(true)
-            TriggerInstantWake(curX, curY, false, false)
+            TriggerInstantWake(curX, curY, !!(lPress || rPress), false)
         }
-    } else if ((idleDropped && samePos) || lPress || rPress) {
+   } else if ((idleDropped && samePos) || lPress || rPress) {
         ; key press, click or wheel without the cursor moving
         TriggerInstantWake(curX, curY, true, !(lPress || rPress))
     }
 }
+
 ; [kb-wake] The monitor typing belongs to = the monitor holding the active (foreground) window, not wherever the mouse pointer happens to sit.
 GetForegroundWindowPoint(&x, &y) {
     hwnd := DllCall("GetForegroundWindow", "Ptr")
@@ -252,12 +252,12 @@ TriggerInstantWake(evX := -99999, evY := -99999, isInput := false, isKeyboard :=
         return
     }
 
-   if onExtraNow {
+if onExtraNow {
         ; [kb-wake] keyboard now wakes a dimmed secondary monitor too. Releasing the dim hotkey itself is covered by the manual-wake grace time.
         ; Ignore idle-drop triggers when cursor is stationary on secondary monitor unless a mouse button was actually clicked
-       ; FastWakePoll already confirmed a rising-edge button press when isInput is true
+        ; FastWakePoll already confirmed a rising-edge button press when isInput is true
         lastExtraActiveTick := now
-        if (activeExtraMon >= 2) {
+        if (activeExtraMon > 0) {
             extraMonLastActiveTick[activeExtraMon] := now
             if (isManualExtraDimOn || manualExtraMonSet.Has(activeExtraMon)) {
                 startTick := manualExtraMonStartTick.Has(activeExtraMon) ? manualExtraMonStartTick[activeExtraMon] : manualExtraStartTick
@@ -413,15 +413,10 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, inputHappe
     if (!isManualExtraDimOn && manualExtraMonSet.Count = 0) {
         return false
     }
-    if (activeExtraMon < 2) {
+    if (activeExtraMon <= 0) {
         return false
     }
     if (!isManualExtraDimOn && !manualExtraMonSet.Has(activeExtraMon)) {
-        return false
-    }
-
-    startTick := manualExtraMonStartTick.Has(activeExtraMon) ? manualExtraMonStartTick[activeExtraMon] : manualExtraStartTick
-    if (now - startTick <= MANUAL_WAKE_GRACE_MS) {
         return false
     }
 

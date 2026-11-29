@@ -155,66 +155,8 @@ IsPointInDesktopShell(curX, curY) {
     return false
 }
 
-; While the icon list is see-through, Windows lets clicks on its empty background fall through to the desktop behind it,
-; so the list never hears the click and keeps its selection. Catch that click here and clear the selection ourselves.
+; Kept as a no-op stub in case any timer still references it; plain SW_SHOWNA/SW_HIDE handles empty-space clicks natively.
 DesktopClickDeselectWatch() {
-    if IsScriptWindowDrag() {    ; [smooth-2]
-        return
-    }
-    global Desktop_Hide_Enabled, areDesktopIconsHidden, isSessionLocked
-        static prevL := false, prevR := false
-    lDown := GetKeyState("LButton", "P")
-    rDown := GetKeyState("RButton", "P")
-    pressed := (lDown && !prevL) || (rDown && !prevR)    ; left OR right click
-    prevL := lDown
-    prevR := rDown
-    if (!pressed || !Desktop_Hide_Enabled || areDesktopIconsHidden || isSessionLocked) {
-        return
-    }
-    SafeRun(DeselectDesktopOnEmptyClick, "desktop deselect")
-}
-
-DeselectDesktopOnEmptyClick() {
-    pt := Buffer(8, 0)
-    if !DllCall("GetCursorPos", "Ptr", pt.Ptr) {
-        return
-    }
-    hwnd := DllCall("WindowFromPoint", "Int64", NumGet(pt, 0, "Int64"), "Ptr")
-    if !hwnd {
-        return
-    }
-    cls := ""
-    try cls := WinGetClass("ahk_id " hwnd)
-    ; Only a click that landed on the desktop BEHIND the icon list (empty space). A click on an icon reaches the list itself.
-    if (cls != "Progman" && cls != "WorkerW" && cls != "SHELLDLL_DefView") {
-        return
-    }
-    lv := GetDesktopListViewHwnd()
-    if (!lv || IsWindowHung(lv) || !DllCall("IsWindowVisible", "Ptr", lv, "Int")) {
-        return
-    }
-    pid := 0
-    DllCall("GetWindowThreadProcessId", "Ptr", lv, "UInt*", &pid, "UInt")
-    hProc := DllCall("OpenProcess", "UInt", 0x28, "Int", 0, "UInt", pid, "Ptr")   ; VM_OPERATION | VM_WRITE
-    if !hProc {
-        return
-    }
-    try {
-        remote := DllCall("VirtualAllocEx", "Ptr", hProc, "Ptr", 0, "UPtr", 128, "UInt", 0x3000, "UInt", 4, "Ptr")
-        if remote {
-            item := Buffer(128, 0)
-            NumPut("UInt", 0, item, 12)    ; state: nothing selected
-            NumPut("UInt", 3, item, 16)    ; stateMask: LVIS_FOCUSED | LVIS_SELECTED
-            written := 0
-            if DllCall("WriteProcessMemory", "Ptr", hProc, "Ptr", remote, "Ptr", item.Ptr, "UPtr", 128, "UPtr*", &written, "Int") {
-                res := 0
-                ; LVM_SETITEMSTATE (0x102B) with item -1 = every icon
-                DllCall("SendMessageTimeoutW", "Ptr", lv, "UInt", 0x102B, "Ptr", -1, "Ptr", remote, "UInt", 0x2, "UInt", 200, "Ptr*", &res, "Ptr")
-            }
-            DllCall("VirtualFreeEx", "Ptr", hProc, "Ptr", remote, "UPtr", 0, "UInt", 0x8000)
-        }
-    }
-    DllCall("CloseHandle", "Ptr", hProc)
 }
 
 RestoreDesktopIconsImmediate() {
@@ -309,7 +251,7 @@ SetDesktopIconsTarget(visible) {
         return
     }
 
-    if (Icon_Fade_Ms <= 0) {
+    if (!visible || Icon_Fade_Ms <= 0) {    ; [fade-flash-fix] hide instantly (the fade-out flashed black); wake still fades
         SetTimer(iconFadeTimerFn, 0)
         currentIconAlpha := targetIconAlpha
         ApplyDesktopListViewAlpha(lvHwnd, currentIconAlpha)
@@ -349,61 +291,19 @@ StepDesktopIconFade() {
 }
 
 ApplyDesktopListViewAlpha(lvHwnd, alpha) {
-    static lastHwnd := 0, lastAlpha := -1
     if IsWindowHung(lvHwnd) {
         return    ; Explorer is busy: try again on the next tick instead of freezing with it
     }
-        alpha := Max(0, Min(255, Integer(alpha)))
+    ; [no-layer-fix] Plain show / hide only. Switching the list into see-through (layered) mode flashed black.
     exStyle := DllCall("GetWindowLongPtr", "Ptr", lvHwnd, "Int", -20, "Ptr")
-    ; Fully visible: drop the layered style completely. A colour-keyed layered window lets mouse clicks fall through its
-    ; empty background, which stopped clicks on empty desktop space from deselecting icons.
-    if (alpha >= 255) {
-        if (exStyle & 0x80000) {
-            DllCall("SetWindowLongPtr", "Ptr", lvHwnd, "Int", -20, "Ptr", exStyle & ~0x80000)
-            DllCall("RedrawWindow", "Ptr", lvHwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0585)
-        }
-        if !DllCall("IsWindowVisible", "Ptr", lvHwnd, "Int") {
-            DllCall("ShowWindow", "Ptr", lvHwnd, "Int", 8)
-            DllCall("RedrawWindow", "Ptr", lvHwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0585)
-        }
-        lastHwnd := lvHwnd
-        lastAlpha := alpha
-        return
-    }
-     ; [drag-select-fix] Fully hidden (alpha 0) must NOT use ShowWindow(SW_HIDE) or the colour key. A hidden list cannot receive
-    ; the mouse press, and a colour-keyed list lets clicks on its empty background fall through to Progman, which cannot draw a
-    ; selection marquee. Instead keep the list shown at alpha 1 (invisible) with plain alpha only (LWA_ALPHA = 0x2), so it stays
-    ; hit-testable and the press reaches it. FastWakePoll then restores the icons and the native drag-select runs.
-    hiddenMode := (alpha <= 0)
-    effAlpha   := hiddenMode ? 1 : alpha
-    ; [dark-desktop-fix] Alpha-only also blends the list's empty (black) background, which darkened the wallpaper whenever the icons
-    ; were partly visible (Opacity below 100% or during the fade). Visible-but-faded now uses a black colour key (0x3) so only the icons
-    ; fade. Fully hidden stays alpha-only (0x2) so a press still reaches the list and the drag-select marquee works.
-    wantFlags  := hiddenMode ? 0x2 : 0x3
-    needSet := false
-    if !(exStyle & 0x80000) {
-        DllCall("SetWindowLongPtr", "Ptr", lvHwnd, "Int", -20, "Ptr", exStyle | 0x80000)
-        needSet := true
-    }
-    ; Ask Windows what is REALLY applied instead of trusting a cached value (Explorer can reset it)
-    key := 0, a := 0, flags := 0
-    if DllCall("GetLayeredWindowAttributes", "Ptr", lvHwnd, "UInt*", &key, "UChar*", &a, "UInt*", &flags, "Int") {
-        if (a != effAlpha || (flags & 0x3) != wantFlags) {
-            needSet := true
-        }
-    } else if (lvHwnd != lastHwnd || alpha != lastAlpha) {
-        needSet := true
-    }
-    if needSet {
-        ; Visible-but-faded: black colour key (0x3) keeps the empty background transparent. Hidden: alpha only (0x2), no key.
-        DllCall("SetLayeredWindowAttributes", "Ptr", lvHwnd, "UInt", 0, "UChar", effAlpha, "UInt", wantFlags)
-    }
-    if !DllCall("IsWindowVisible", "Ptr", lvHwnd, "Int") {
-        DllCall("ShowWindow", "Ptr", lvHwnd, "Int", 8)
+    if (exStyle & 0x80000) {    ; left over from an older build
+        DllCall("SetWindowLongPtr", "Ptr", lvHwnd, "Int", -20, "Ptr", exStyle & ~0x80000)
         DllCall("RedrawWindow", "Ptr", lvHwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0585)
     }
-    lastHwnd := lvHwnd
-    lastAlpha := alpha
+    show := alpha > 0
+    if (!!DllCall("IsWindowVisible", "Ptr", lvHwnd, "Int") != show) {
+        DllCall("ShowWindow", "Ptr", lvHwnd, "Int", show ? 8 : 0)    ; SW_SHOWNA / SW_HIDE
+    }
 }
 
 ; Visible icons are always fully opaque: a see-through (colour-keyed) list cannot draw the desktop selection box.
@@ -479,6 +379,18 @@ StartDesktopIconWinEventHook() {
     ; EVENT_OBJECT_SHOW (0x8002), out-of-context, skip events from this process (0x2)
     iconWinEventHook := DllCall("SetWinEventHook", "UInt", 0x8002, "UInt", 0x8002, "Ptr", 0, "Ptr", iconWinEventCb
         , "UInt", 0, "UInt", 0, "UInt", 0x2, "Ptr")
+}
+
+StopDesktopIconWinEventHook() {
+    global iconWinEventHook, iconWinEventCb
+    if iconWinEventHook {
+        try DllCall("UnhookWinEvent", "Ptr", iconWinEventHook)
+        iconWinEventHook := 0
+    }
+    if iconWinEventCb {
+        try CallbackFree(iconWinEventCb)
+        iconWinEventCb := 0
+    }
 }
 
 DesktopIconWinEventProc(hHook, event, hwnd, idObject, idChild, idThread, eventTime) {

@@ -148,7 +148,7 @@ LongIdleWakeWatch() {
     if IsScriptWindowDrag() {    ; [smooth-2]
         return
     }
-    global longIdleDdcOff, longIdleOffTick
+    global longIdleDdcOff, longIdleOffTick, lastCursorInputTick
     if (longIdleDdcOff.Count = 0) {
         SetTimer(LongIdleWakeWatch, 0)
         return
@@ -160,11 +160,15 @@ LongIdleWakeWatch() {
             break
         }
     }
-    if (retry || A_TimeIdle < (A_TickCount - longIdleOffTick) - 150) {
+    elapsedSinceOff := A_TickCount - longIdleOffTick
+    if (!retry && elapsedSinceOff < 1500) {
+        return
+    }
+    userInputAfterSettle := (lastCursorInputTick > longIdleOffTick + 1500) || (A_TimeIdle < elapsedSinceOff - 1500)
+    if (retry || userInputAfterSettle) {
         LongIdleWakeAll()
     }
 }
-
 LongIdleWakeAll() {
     global longIdleDdcOff
     if (longIdleDdcOff.Count = 0) {

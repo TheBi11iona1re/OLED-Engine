@@ -51,12 +51,10 @@ SetCursorIdleHidden(hidden) {
     if (isCursorIdleHidden = hidden) {
         return
     }
-        isCursorIdleHidden := hidden
+    isCursorIdleHidden := hidden
     DebugLogEvent("Idle cursor " (hidden ? "hidden" : "shown"))
-    try DebugLogEvent("TRACE idle cursor " (hidden ? "hidden" : "shown") " by: " StrReplace(SubStr(Error("").Stack, 1, 700), "`n", " <- "))
     UpdateCursorVisibility()
 }
-
 ; Click-only wake: remembers until when the pointer stays visible on a dimmed Monitor 1 (2 s after the last movement)
 CursorRevealTick(extend := false) {
     static revealUntil := 0
@@ -137,7 +135,7 @@ UpdateCursorVisibility() {
                         } else {
                             shouldHide := true
                         }
-                    } else if onPrimaryScreen {
+                    } else if onDimmed {
                         shouldHide := true
                     }
                 }
@@ -301,8 +299,9 @@ CursorHideGuard() {
     if IsScriptWindowDrag() {    ; [smooth-2]
         return
     }
-        global areCursorsHidden, blankCursorHandles, eyedropperCursorActive, cursorGuardReapplyCount
+    global areCursorsHidden, blankCursorHandles, eyedropperCursorActive, cursorGuardReapplyCount
     global isCursorIdleHidden, isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed, isTestingPrimaryDim
+    global isManualExtraDimOn, isAutoExtraDimmed, manualExtraMonSet
     static recent := []
     Critical
     if !areCursorsHidden {
@@ -311,7 +310,8 @@ CursorHideGuard() {
         return
     }
     ; Failsafe: cursors are blank but nothing wants them hidden -> give them back
-    if (!isCursorIdleHidden && !isManualBlackoutOn && !isManualPrimaryDimOn && !isAutoPrimaryDimmed && !isTestingPrimaryDim) {
+    if (!isCursorIdleHidden && !isManualBlackoutOn && !isManualPrimaryDimOn && !isAutoPrimaryDimmed && !isTestingPrimaryDim
+        && !isManualExtraDimOn && !isAutoExtraDimmed && manualExtraMonSet.Count = 0) {
         RestoreSystemCursors()
         return
     }

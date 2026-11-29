@@ -5,12 +5,12 @@
 ; do not run this file on its own. The code below was moved out of OLED_Engine.ahk unchanged.
 ;
 ; Functions (5):
-;   ResetDimIdleTimers, CheckIdleActivity, ResetAllIdleTimers, ResetPrimaryIdleTimers,
+;   ResetDimOnlyIdleTimers, CheckIdleActivity, ResetAllIdleTimers, ResetPrimaryIdleTimers,
 ;   ResetExtraIdleTimers
 ; ==============================================================================
 
 ; Like ResetAllIdleTimers, but leaves the cursor / desktop-icon hide timers alone
-ResetDimIdleTimers(now := 0) {
+ResetDimOnlyIdleTimers(now := 0) {
     global lastPrimaryActiveTick, lastExtraActiveTick, prevTimeIdle, extraMonLastActiveTick, lastCursorInputTick
     if (now = 0) {
         now := A_TickCount
@@ -18,10 +18,50 @@ ResetDimIdleTimers(now := 0) {
     lastPrimaryActiveTick := now
     lastCursorInputTick   := now
     lastExtraActiveTick   := now
-    prevTimeIdle          := A_TimeIdle
+    prevTimeIdle          := A_TimeIdlePhysical
     Loop GetDetectedMonitorCount() {
         extraMonLastActiveTick[A_Index] := now
     }
+}
+
+; Like IsGamepadActive, but a change in the controller's packet number only counts when a button, a trigger or a stick is
+; really in use. The packet number alone also changes with stick noise and wireless polling, which kept Monitor 1 awake
+; for a controller lying untouched on the desk.
+IsGamepadDeliberate(&lastPackets) {
+    static xinputDll := LoadXInputLibrary()
+    static nextProbe := [0, 0, 0, 0]
+    if !xinputDll {
+        return false
+    }
+    stateBuf := Buffer(16, 0)
+    active := false
+    now := A_TickCount
+    Loop 4 {
+        i := A_Index
+        if (now < nextProbe[i]) {
+            continue
+        }
+        res := DllCall(xinputDll "\XInputGetState", "UInt", i - 1, "Ptr", stateBuf.Ptr, "UInt")
+        if (res = 0) {
+            pkt := NumGet(stateBuf, 0, "UInt")
+            if (pkt != lastPackets[i]) {
+                lastPackets[i] := pkt
+                btn := NumGet(stateBuf, 4, "UShort")
+                lt := NumGet(stateBuf, 6, "UChar")
+                rt := NumGet(stateBuf, 7, "UChar")
+                lx := NumGet(stateBuf, 8, "Short")
+                ly := NumGet(stateBuf, 10, "Short")
+                rx := NumGet(stateBuf, 12, "Short")
+                ry := NumGet(stateBuf, 14, "Short")
+                if (btn != 0 || lt > 40 || rt > 40 || Abs(lx) > 12000 || Abs(ly) > 12000 || Abs(rx) > 12000 || Abs(ry) > 12000) {
+                    active := true
+                }
+            }
+        } else {
+            nextProbe[i] := now + 3000   ; empty slot: ask again in 3 s
+        }
+    }
+    return active
 }
 
 CheckIdleActivity() {
@@ -34,11 +74,12 @@ CheckIdleActivity() {
     global extraMonPreDimSet, primaryPreDimAlpha
     global manualPrimaryStartTick, manualPrimaryAnchorX, manualPrimaryAnchorY
     static isCompTimerThrottled := false
+    anyExtraDimmed := isManualExtraDimOn || isAutoExtraDimmed || manualExtraMonSet.Count > 0
 
-    if (IsCompGameRunning()) {
+    if (IsCompGameRunning() && !anyExtraDimmed) {
         if (!isCompTimerThrottled) {
             isCompTimerThrottled := true
-            SetTimer(CheckIdleActivity, 1000)
+            SetTimer(CheckIdleActivity, 250)
         }
     } else if (isCompTimerThrottled) {
         isCompTimerThrottled := false
@@ -63,7 +104,7 @@ CheckIdleActivity() {
         } else {
             unlockedChecks := 0
         }
-        if (unlockedChecks >= 4 && A_TimeIdle < 1500) {
+        if (unlockedChecks >= 4 && A_TimeIdlePhysical < 1500) {
             unlockedChecks := 0
             isSessionLocked := false
             ResetAllIdleTimers()
@@ -80,10 +121,12 @@ CheckIdleActivity() {
         SafeRun(EnforceDesktopIconAlpha.Bind(now), "icon enforce")
     SafeRun(ExtraOverlayFailsafe.Bind(now), "overlay failsafe")
 
+   static extraSwitchedToSdr := Map()
     compRunningNow := IsCompGameRunning()
     if (compRunningNow && !wasCompGameRunning) {
         DebugLogEvent("Competitive game detected" (Comp_Game_Auto_SDR_Enabled ? " - switching to SDR if Monitor 1 is in HDR" : ""))
         switchedToSdrForCompGame := false
+        extraSwitchedToSdr := Map()
         if (Comp_Game_Auto_SDR_Enabled && IsPrimaryDisplayHdrEnabled()) {
             SetWindowsPrimaryHdrState(false)
             switchedToSdrForCompGame := true
@@ -94,13 +137,28 @@ CheckIdleActivity() {
         Loop GetDetectedMonitorCount() {
             if (A_Index != priIdx && GetExtraMonSetting(A_Index, "CompAutoSdr") && GetMonitorHdrInfo(A_Index).enabled) {
                 SetMonitorHdrState(A_Index, false)
+                extraSwitchedToSdr[A_Index] := true
             }
         }
         SyncLiveHdrIndicators()
     } else if (!compRunningNow && wasCompGameRunning) {
         DebugLogEvent("Competitive game closed")
+        restoredAnyHdr := false
         if switchedToSdrForCompGame {
             switchedToSdrForCompGame := false
+            SetWindowsPrimaryHdrState(true)
+            restoredAnyHdr := true
+        }
+        if (extraSwitchedToSdr.Count > 0) {
+            for mIdx, _ in extraSwitchedToSdr {
+                SetMonitorHdrState(mIdx, true)
+            }
+            extraSwitchedToSdr := Map()
+            restoredAnyHdr := true
+        }
+        if restoredAnyHdr {
+            SetupTrayMenu()
+            SyncLiveHdrIndicators()
         }
     }
     wasCompGameRunning := compRunningNow
@@ -126,11 +184,11 @@ CheckIdleActivity() {
     prevRButtonDown := rBtnDown
     prevExtraBtnsDown := extraBtnsDown
 
-    curTimeIdle := A_TimeIdle
+curTimeIdle := A_TimeIdlePhysical
     inputHappened := (curTimeIdle < prevTimeIdle) || mouseClicked
     prevTimeIdle := curTimeIdle
 
-    if (!inputHappened && IsGamepadActive(&lastGamepadPackets)) {
+    if (!inputHappened && IsGamepadDeliberate(&lastGamepadPackets)) {
         inputHappened := true
     }
 
@@ -142,6 +200,9 @@ CheckIdleActivity() {
     displaySettling := (now - lastDisplayChangeTick) < DISPLAY_SETTLE_MS
     spuriousMove    := mouseMoved && !inputHappened && displaySettling
     activity        := inputHappened || (mouseMoved && !spuriousMove)
+    if activity {
+        DebugLogEvent("RESET primary timer: input=" inputHappened " physIdle=" A_TimeIdlePhysical " (prev=" prevTimeIdle ") click=" mouseClicked " move=" (mouseMoved && !spuriousMove) " pos=" curX "," curY " (was " lastMouseX "," lastMouseY ")")
+    }
 
     ; Cursor-hide timer: only a real mouse move (more than 2 px from where it last counted) or a click keeps the cursor on screen.
     ; Typing, controllers, sensor jitter and background programs that poke the idle timer no longer bring it back.
@@ -243,7 +304,7 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
         ; Never dim keeps the SCREENS from dimming. Hiding the cursor / desktop icons on idle keeps running.
         ; [never-dim-hide] Presets AND Never Dim apps only keep the screens from dimming. They no longer stop the idle
         ; cursor / desktop-icon hide (ResetAllIdleTimers used to reset the icon timer every tick, so icons never hid).
-        ResetDimIdleTimers(now)
+        ResetDimOnlyIdleTimers(now)
         RunDesktopHideLogic(now)
         ClearPrimaryPreDim()
         if isAutoPrimaryDimmed {
@@ -281,7 +342,7 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
 
     if (priCtx = "movie_playing" || (movieMons.Has(priIdx) && priCtx != "movie_paused")) {
         lastPrimaryActiveTick     := now
-        lastDesktopIconActiveTick := now
+        ; [video-icon-fix] a playing video no longer holds the desktop icons visible (it kept resetting their idle timer every tick)
     }
     for monIdx, _ in movieMons {
         ; A monitor whose own window is a PAUSED video must not be kept awake by a stale "playing" reading
@@ -290,7 +351,7 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
         }
         if (monIdx = priIdx) {
             lastPrimaryActiveTick     := now
-            lastDesktopIconActiveTick := now
+            ; [video-icon-fix] same as above for the other-monitor loop: video must not hold the desktop icons visible
         } else {
             lastExtraActiveTick := now
             extraMonLastActiveTick[monIdx] := now
@@ -450,7 +511,7 @@ ResetAllIdleTimers(now := 0) {
     lastCursorMoveTick        := now
     lastDesktopIconActiveTick := now
     lastExtraActiveTick       := now
-    prevTimeIdle              := A_TimeIdle
+    prevTimeIdle              := A_TimeIdlePhysical
     Loop GetDetectedMonitorCount() {
         extraMonLastActiveTick[A_Index] := now
     }
@@ -466,7 +527,7 @@ ResetPrimaryIdleTimers(now := 0) {
     lastCursorInputTick       := now
     lastCursorMoveTick        := now
     lastDesktopIconActiveTick := now
-    prevTimeIdle              := A_TimeIdle
+    prevTimeIdle              := A_TimeIdlePhysical
 }
 
 ; Resets only Monitors 2-5 idle timers (Monitor 1 / icons untouched)

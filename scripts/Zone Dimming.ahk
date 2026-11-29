@@ -99,10 +99,10 @@ class ZoneDimming {
     ; =========================================================================
     ; 2. Runtime Evaluation (Monitor-Aware Check + Per-Browser Height Lookup)
     ; =========================================================================
-    static GetWindowMonitorIndex(hwnd) {
+ static GetWindowMonitorIndex(hwnd) {
         hMon := DllCall("MonitorFromWindow", "Ptr", hwnd, "UInt", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
         if !hMon
-            return 1
+            return MonitorGetPrimary()
 
         count := MonitorGetCount()
         Loop count {
@@ -113,7 +113,7 @@ class ZoneDimming {
             if (DllCall("MonitorFromRect", "Ptr", rc.Ptr, "UInt", 0, "Ptr") = hMon)
                 return A_Index
         }
-        return 1
+        return MonitorGetPrimary()
     }
 
     static IsMonitorDimmingEnabled(monIdx) {
@@ -122,16 +122,13 @@ class ZoneDimming {
             try return !!ZoneDimming.MonitorEnabledProvider.Call(monIdx)
         }
 
-        ; 2. Fallback checks against common OLED Engine monitor globals
-        global MonitorDimEnabled, MonEnabled, MonitorSettings
-        if IsSet(MonitorDimEnabled) && IsObject(MonitorDimEnabled) && MonitorDimEnabled.Has(monIdx)
-            return !!MonitorDimEnabled[monIdx]
-        if IsSet(MonEnabled) && IsObject(MonEnabled) && MonEnabled.Has(monIdx)
-            return !!MonEnabled[monIdx]
-        if IsSet(MonitorSettings) && IsObject(MonitorSettings) && MonitorSettings.Has(monIdx) {
-            item := MonitorSettings[monIdx]
-            if IsObject(item) && item.HasOwnProp("Enabled")
-                return !!item.Enabled
+        ; 2. Direct check against OLED Engine's per-monitor auto-dim state
+        global Primary_Auto_Enabled
+        try {
+            if (monIdx = MonitorGetPrimary()) {
+                return IsSet(Primary_Auto_Enabled) ? !!Primary_Auto_Enabled : true
+            }
+            return !!GetExtraMonSetting(monIdx, "Auto")
         }
         return true
     }
@@ -364,7 +361,8 @@ static _OnToggleChanged(*) {
         if (proc = "")
             return
 
-        px := IsInteger(c["EdPx"].Value) ? Integer(c["EdPx"].Value) : 80
+        rawPx := Trim(c["EdPx"].Value)
+        px := IsInteger(rawPx) ? Integer(rawPx) : 80
         px := Max(20, Min(400, px))
         c["EdPx"].Value := px
 

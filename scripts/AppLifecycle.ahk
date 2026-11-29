@@ -19,7 +19,7 @@ UnregisterSessionLockHook() {
 
 OnSessionChangeMsg(wParam, lParam, msg, hwnd) {
     global isSessionLocked, isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed
-    global isManualExtraDimOn, isAutoExtraDimmed, manualExtraMonSet, lastOledCareTick
+    global isManualExtraDimOn, isAutoExtraDimmed, manualExtraMonSet, extraMonDimmedSet, extraMonPreDimSet, primaryPreDimAlpha, lastOledCareTick
 
     if (wParam = 0x7) {
         ; WTS_SESSION_LOCK
@@ -30,9 +30,12 @@ OnSessionChangeMsg(wParam, lParam, msg, hwnd) {
         }
         isManualPrimaryDimOn := false
         isAutoPrimaryDimmed  := false
+        primaryPreDimAlpha   := 0
         isManualExtraDimOn   := false
         isAutoExtraDimmed    := false
         manualExtraMonSet    := Map()
+        extraMonDimmedSet    := Map()
+        extraMonPreDimSet    := Map()
         SetCursorIdleHidden(false)
         RestoreDesktopIconsImmediate()
         UpdateCursorVisibility()
@@ -82,7 +85,7 @@ IsStartupRegistryEnabled() {
 }
 
 CleanupOnExit(exitReason, exitCode) {
-    if (IsSet(IsGameModeActive) && IsGameModeActive) {
+    if (IsSet(IsGameModeActive) && IsGameModeActive && exitReason != "Logoff" && exitReason != "Shutdown") {
         try ExitGameMode(false)
     }
     global hMinimalMonitorIcon, hActiveTrayIcon, hMenuAlertIcon
@@ -91,6 +94,7 @@ CleanupOnExit(exitReason, exitCode) {
     try LongIdleWakeAll()
     DebugLogEvent("OLED Engine stopped (" exitReason ")")
     for fn in [
+        (*) => StopDesktopIconWinEventHook(),
         (*) => RestoreWindowsTaskbarAutoHideOnExit(),
         (*) => TaskbarDimming.Shutdown(),
         (*) => UnregisterSessionLockHook(),

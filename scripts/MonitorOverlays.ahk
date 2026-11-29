@@ -251,8 +251,8 @@ FinishExtraFade() {
         }
     }
     ExtraDimmerGuis := keep
+    SyncWakeHooks()
 }
-
 ApplyExtraDimmerScaledAlphas(elapsedMs, fallbackDurationMs := 1) {
     global ExtraDimmerGuis
 

@@ -172,9 +172,8 @@ IsPointOnPrimaryMonitor(x, y) {
 }
 
 IsPointOnExtraMonitor(x, y) {
-    return (GetExtraMonitorAtPoint(x, y) >= 2)
+    return (GetExtraMonitorAtPoint(x, y) > 0)
 }
-
 OnDisplayOrPowerChange(wParam, lParam, msg, hwnd) {
     global lastDisplayChangeTick
     ; WM_POWERBROADCAST also fires for harmless power events; only a resume from sleep matters here

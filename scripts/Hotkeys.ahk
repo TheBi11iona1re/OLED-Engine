@@ -118,7 +118,7 @@ RegisteredUtilityHotkeys := []
 NormalizeUtilityHotkey(hk) {
     ; The Hotkey control cannot record left/right keys. Force Ctrl+Alt combos to the LEFT keys so AltGr never triggers them.
     if (InStr(hk, "^") && InStr(hk, "!")) {
-        hk := StrReplace(StrReplace(hk, "^", "<^"), "!", "<!")
+        hk := RegExReplace(RegExReplace(hk, "(?<![<>])\^", "<^"), "(?<![<>])!", "<!")
     }
     return hk
 }

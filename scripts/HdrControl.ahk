@@ -19,6 +19,15 @@ IsAnyExtraDisplayHdrEnabled() {
     return false
 }
 
+IsWin11_24H2OrNewer() {
+    static isNew := ""
+    if (isNew = "") {
+        parts := StrSplit(A_OSVersion, ".")
+        isNew := (parts.Length >= 3 && IsInteger(parts[3]) && Integer(parts[3]) >= 26100) ? 1 : 0
+    }
+    return !!isNew
+}
+
 GetMonitorHdrInfo(monIdx) {
     monName := ""
     try monName := MonitorGetName(monIdx)
@@ -31,6 +40,24 @@ GetMonitorHdrInfo(monIdx) {
         return { supported: false, enabled: false }
     }
     tgt := topo.paths[monName]
+
+    ; Windows 11 24H2+ (build 26100+): GET_ADVANCED_COLOR_INFO_2 (type 15) distinguishes HDR from WCG/ACM
+    if IsWin11_24H2OrNewer() {
+        colorBuf2 := Buffer(36, 0)
+        NumPut("UInt", 15, colorBuf2, 0)
+        NumPut("UInt", 36, colorBuf2, 4)
+        NumPut("UInt", tgt.tgtLow, colorBuf2, 8)
+        NumPut("Int", tgt.tgtHigh, colorBuf2, 12)
+        NumPut("UInt", tgt.tgtId, colorBuf2, 16)
+
+        if (DllCall("user32\DisplayConfigGetDeviceInfo", "Ptr", colorBuf2.Ptr, "Int") = 0) {
+            flags2       := NumGet(colorBuf2, 20, "UInt")
+            activeMode   := NumGet(colorBuf2, 32, "UInt") ; 0=SDR, 1=WCG, 2=HDR
+            hdrSupported := (flags2 & 0x10) != 0
+            hdrEnabled   := hdrSupported && (((flags2 & 0x20) != 0) || activeMode = 2)
+            return { supported: hdrSupported, enabled: hdrEnabled }
+        }
+    }
 
     colorBuf    := Buffer(32, 0)
     sdrWhiteBuf := Buffer(24, 0)
@@ -89,7 +116,7 @@ SetMonitorHdrState(monIdx, enableHdr) {
     if (monName != "" && topo.paths.Has(monName)) {
         tgt := topo.paths[monName]
         setColorBuf := Buffer(24, 0)
-        NumPut("UInt", 10, setColorBuf, 0)
+        NumPut("UInt", IsWin11_24H2OrNewer() ? 16 : 10, setColorBuf, 0)
         NumPut("UInt", 24, setColorBuf, 4)
         NumPut("UInt", tgt.tgtLow, setColorBuf, 8)
         NumPut("Int", tgt.tgtHigh, setColorBuf, 12)
@@ -98,6 +125,11 @@ SetMonitorHdrState(monIdx, enableHdr) {
 
         if (DllCall("user32\DisplayConfigSetDeviceInfo", "Ptr", setColorBuf.Ptr, "Int") = 0) {
             applied := true
+        } else if IsWin11_24H2OrNewer() {
+            NumPut("UInt", 10, setColorBuf, 0)
+            if (DllCall("user32\DisplayConfigSetDeviceInfo", "Ptr", setColorBuf.Ptr, "Int") = 0) {
+                applied := true
+            }
         }
     }
 

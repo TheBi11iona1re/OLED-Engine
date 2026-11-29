@@ -19,6 +19,12 @@ try {
 }
 SetWinDelay(-1)
 SetControlDelay(-1)
+; [live-fast] Live Status text refresh rate. Fast only while the Settings window is visible AND on a tab with a Live Status box.
+LIVE_STATUS_FAST_MS                := 100       ; visible, on a Monitor tab (was 500)
+LIVE_STATUS_TAB_MS                 := 250       ; visible, but on a tab without a Live Status box (just watches for a tab switch)
+LIVE_STATUS_IDLE_MS                := 1000      ; minimized / hidden: only a cheap visibility check, no updates
+LiveStatusPeriodMs                 := 0         ; period the Live Status timer is currently armed with
+LiveStatusFast                     := false     ; true while the Live Status is on screen: the detection caches also shorten (see WindowContext.ahk)
 #Include %A_ScriptDir%\scripts\App Automation.ahk
 #Include %A_ScriptDir%\scripts\Updater.ahk
 #Include scripts\TaskbarDimming.ahk
@@ -125,7 +131,7 @@ BrowserPreviewFadeMs := 350
 ; ==============================================================================
 ; [1] MONITOR 1 (PRIMARY DISPLAY) & INTERFACE
 ; ==============================================================================
-Primary_Auto_Enabled          := false        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
+Primary_Auto_Enabled          := true        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
 OLED_HDR_SDR_Mode_Enabled     := true        ; [true / false] true = Separate HDR & SDR profiles, false = Unified profile
 Active_HDR_Mode               := false        ; [true / false] Tracks / sets Monitor 1 HDR vs SDR display output state
 Comp_Game_Auto_SDR_Enabled    := true        ; [true / false] Switch Monitor 1 to SDR when a competitive game starts
@@ -138,11 +144,11 @@ UI_Dark_Mode                  := true        ; [true / false] true = Dark Mode, 
 Debug_Log_Enabled             := true        ; [true / false] Default OFF; write live state/context/HDR/dim telemetry to log file
 Debug_Log_Path                := ""        ; [File path] Custom log file path (blank = logs\debug.log next to the app)
 Sound_Volume_Step             := 1        ; 0, 1, 2, 3 (4 click positions total)
-UI_Custom_Color               := "000000"        ; [Blank or RRGGBB hex] Custom background color for the menu / Settings UI (blank = plain Dark or Light mode)
+UI_Custom_Color               := ""        ; [Blank or RRGGBB hex] Custom background color for the menu / Settings UI (blank = plain Dark or Light mode)
 UI_Accent_Mode                := "custom"        ; ["windows" / "custom"] windows = follow the Windows accent color
 UI_Backdrop                   := "micaalt"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
-UI_Accent_Color               := "FD8C7A"        ; [RRGGBB hex] used when UI_Accent_Mode is "custom"
-OLED_Refresh_Reminder_Enabled := false        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
+UI_Accent_Color               := "94488C"        ; [RRGGBB hex] used when UI_Accent_Mode is "custom"
+OLED_Refresh_Reminder_Enabled := true        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
 OLED_Refresh_Reminder_Days    := 8        ; [Days] Days part of reminder interval
 OLED_Refresh_Reminder_Hours   := 0        ; [Hours] Hours part of reminder interval
 OLED_Refresh_Reminder_Minutes := 0        ; [Minutes 0-59] Minutes part of reminder interval
@@ -170,7 +176,7 @@ Primary_HDR_Paused_Sec        := 10        ; [Seconds] Monitor 1 idle delay when
 ; [2] ADDITIONAL MONITORS (PER-MONITOR DELAYS, DIM LEVELS & HDR PROFILES)
 ; ==============================================================================
 ; --- Monitor 2 ---
-Extra_Auto_Enabled            := false        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
+Extra_Auto_Enabled            := true        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
 Extra_HDR_SDR_Mode_Enabled    := false        ; [true / false] true = Separate HDR & SDR profiles (when HDR supported), false = Unified
 Extra_Comp_Game_Auto_SDR      := false        ; [true / false] Switch Monitor 2 to SDR when a competitive game starts
 Extra_Dim_Percent             := 73        ; [Percent 0-100] Monitor 2 SDR / Unified dim level (100 = pure #000000 blackout)
@@ -187,7 +193,7 @@ Extra_HDR_Paused_Sec          := 10        ; [Seconds] Monitor 2 HDR idle delay 
 Extra_Game_Carryover_Enabled  := true        ; [true / false] true = Monitors 2-5 use their Game delays while a game runs on ANOTHER monitor (their Live Status says so); false = every monitor only uses its own window
 
 ; --- Monitor 3 ---
-Mon3_Auto_Enabled             := false        
+Mon3_Auto_Enabled             := true        
 Mon3_HDR_SDR_Mode_Enabled     := false        
 Mon3_Comp_Game_Auto_SDR       := false        
 Mon3_Dim_Percent              := 73        
@@ -203,7 +209,7 @@ Mon3_HDR_Comp_Sec             := 5
 Mon3_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 4 ---
-Mon4_Auto_Enabled             := false        
+Mon4_Auto_Enabled             := true        
 Mon4_HDR_SDR_Mode_Enabled     := false        
 Mon4_Comp_Game_Auto_SDR       := false        
 Mon4_Dim_Percent              := 73        
@@ -219,7 +225,7 @@ Mon4_HDR_Comp_Sec             := 5
 Mon4_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 5 ---
-Mon5_Auto_Enabled             := false        
+Mon5_Auto_Enabled             := true        
 Mon5_HDR_SDR_Mode_Enabled     := false        
 Mon5_Comp_Game_Auto_SDR       := false        
 Mon5_Dim_Percent              := 73        
@@ -237,12 +243,12 @@ Mon5_HDR_Paused_Sec           := 10
 ; ==============================================================================
 ; [3] DESKTOP ICONS, CURSOR & STARTUP
 ; ==============================================================================
-Desktop_Hide_Enabled          := false        ; [true / false] Fade desktop icons on idle
-Cursor_Hide_Enabled           := false        ; [true / false] Hide the mouse cursor on idle
+Desktop_Hide_Enabled          := true        ; [true / false] Hide desktop icons on idle
+Cursor_Hide_Enabled           := true        ; [true / false] Hide the mouse cursor on idle
 Desktop_Idle_Sec              := 2        ; [Seconds] Idle delay before hiding cursor & fading desktop icons
-Icon_Fade_Ms                  := 492        ; [Milliseconds] Smooth fade speed for desktop icons (0 = instant)
-Start_With_Windows            := false        ; [true / false] Launch automatically when signing in to Windows
-Start_Minimized               := false        ; [true / false] Start silently in the system tray without opening Settings
+Icon_Fade_Ms                  := 892        ; [Milliseconds] Smooth fade speed for desktop icons (0 = instant)
+Start_With_Windows            := true        ; [true / false] Launch automatically when signing in to Windows
+Start_Minimized               := true        ; [true / false] Start silently in the system tray without opening Settings
 
 ; ==============================================================================
 ; [4] COMPETITIVE GAMES & NEVER-DIM EXCLUSIONS LIST
@@ -340,7 +346,7 @@ Default_Browser_Processes      := Browser_Processes.Clone()
 ; ==============================================================================
 ; 1. CONSTANTS & DERIVED RUNTIME VALUES
 ; ==============================================================================
-APP_VERSION           := "2.1.2"
+APP_VERSION           := "2.1.3"
 BUILD_ID              := "browser-1"   ; dev build name, keep in step with the newest @CHANGELOG entry
 MAX_MONITORS          := 8
 ExtraDynamicMonCfg    := Map()
@@ -398,6 +404,7 @@ PRIMARY_POSTDIM_MS    := 150     ; Settle window after Monitor 1 auto-dims befor
 PRIMARY_REDIM_MS      := 1500    ; Minimum time after a wake before Monitor 1 may auto-dim again (stops dim/wake bouncing)
 WAKE_FADE_MS          := 120     ; [wake-fast] Waking fades back in at most this long (dimming keeps the slower Fade Speed you set)
 DONATE_URL            := "https://ko-fi.com/dxrksin"    ; [donate] Ko-fi page opened by the Support button in Help / About (change to your own page)
+BUGREPORT_URL         := "https://github.com/dxrksin/OLED-Engine/issues/new/choose"    ; [bugs] GitHub issues page opened by the Report a Bug button in Help / About
 GENTLE_LEAD_MS        := 4000    ; [gentle] How long before a full auto-dim the Gentle pre-dim starts (never more than half the idle delay)
 GENTLE_LEVEL          := 0.45    ; [gentle] The pre-dim drops to this share of the monitor's dim level
 DISPLAY_SETTLE_MS     := 1500    ; Settle window after a display / HDR topology change
@@ -602,6 +609,14 @@ ThemeRebuilding                    := false
 ColorDialogOpen                    := false
 ThemeBackdropActive                := false    ; true while Mica / Mica Alt / Acrylic is applied (window background paints black = see-through)
 ThemeReapplyPending                := false
+; Safe start: hold Shift while launching, or run with /safe, to force the plain window style (no Mica / Acrylic)
+safeStart := GetKeyState("Shift", "P")
+for arg in A_Args {
+    if (arg = "/safe" || arg = "--safe")
+        safeStart := true
+}
+if safeStart
+    UI_Backdrop := "none"
 RefreshThemeColors()                ; builds the Dark / Light / custom-color palette used by every window
 
 currentTrayBadgeState              := -1
@@ -645,7 +660,10 @@ OnMessage(0x0200, OnMouseMoveMsg)       ; WM_MOUSEMOVE
 OnMessage(0x002C, TrayOdMeasure)           ; WM_MEASUREITEM  (tray menu rows drawn by the script, see "TRAY MENU: CUSTOM DRAWING")
 OnMessage(0x002B, TrayOdDraw)              ; WM_DRAWITEM
 OnMessage(0x0404, OnTrayIconMsg)        ; tray icon clicks (refreshes the Presets submenu right before the menu opens)
-OnMessage(0x0202, OnLeftButtonUp)       ; WM_LBUTTONUP
+OnMessage(0x0232, OnSettingsExitSizeMove)   ; WM_EXITSIZEMOVE: re-apply the backdrop after the Settings window moved to another monitor
+OnMessage(0x02E0, OnSettingsDpiChanged)     ; WM_DPICHANGED: the window landed on a monitor with another scale
+OnMessage(0x0047, OnSettingsPosChanged)     ; WM_WINDOWPOSCHANGED: switch the Settings window style mid-drag when it reaches another monitor
+OnMessage(0x0202, OnLeftButtonUp)
 OnMessage(0x002B, OnTabDrawItem)        ; WM_DRAWITEM (rounded pill tabs)
 OnMessage(0x001A, OnSettingChangeMsg)   ; [hide-fix-5] WM_SETTINGCHANGE (SPI_SETCURSORS from other programs)
 OnMessage(0x031A, OnSettingChangeMsg)   ; [hide-fix-5] WM_THEMECHANGED
@@ -1625,7 +1643,16 @@ GetLiveStatusLines(monIdx, isPrimary) {
     } else if (info.carried > 0) {
         appTxt := " (game on Monitor " info.carried ")"
     } else if (ctx != "desktop" && IsObject(snap) && snap.exe != "") {
-        appTxt := " (" snap.exe ")"
+        ; [live-mode] say how the window is shown: "Video playing (fullscreen, brave.exe)"
+        modeTxt := ""
+        try {
+            if IsWindowFullscreenOnMonitor(snap.hwnd, monIdx) {
+                modeTxt := "fullscreen, "
+            } else if IsWindowMaximizedOnMonitor(snap.hwnd, monIdx) {
+                modeTxt := "maximized, "
+            }
+        }
+        appTxt := " (" modeTxt snap.exe ")"
     }
     line1 := "Now: " FriendlyCtx(ctx) appTxt "    |    Dims after: " delayTxt
 
@@ -1677,12 +1704,14 @@ AddLiveStatusBox(g, darkMode, monIdx, isPrimary, tabIdx) {
         DllCall("SelectObject", "Ptr", hdc, "Ptr", oldFont)
         DllCall("ReleaseDC", "Ptr", t2.Hwnd, "Ptr", hdc)
     }
-    t3 := g.AddText("x" (lay.ix + Round(prefixW)) " y586 w80 +0x100 Hidden", "")
+ pw := Round(prefixW)
+    pw := Round(prefixW)
+    t3 := g.AddText("x" (lay.ix + pw) " y586 w80 +0x100 Hidden", "")
     StyleControlTheme(t3, darkMode)
-    ref := { t1: t1, t2: t2, t3: t3, prefix: prefix, t3shown: false, mon: monIdx, primary: isPrimary, tab: tabIdx }
+    ref := { t1: t1, t2: t2, t3: t3, prefix: prefix, prefixW: pw, fullW: lay.iw, t3shown: false, mon: monIdx, primary: isPrimary, tab: tabIdx }
     LiveStatusRefs.Push(ref)
     try {
-        lines := AllMonitorsAutoEnabled() ? GetLiveStatusLines(monIdx, isPrimary) : LiveStatusOffLines()
+        lines := AnyMonitorAutoEnabled() ? GetLiveStatusLines(monIdx, isPrimary) : LiveStatusOffLines()
         ApplyLiveStatusLines(ref, lines)
     }
 }
@@ -1696,6 +1725,9 @@ ApplyLiveStatusLines(ref, lines) {
     }
     secLeft := (lines.Length >= 3) ? lines[3] : -1
     if (secLeft >= 0) {
+        if !ref.t3shown {
+            ref.t2.Move(, , ref.prefixW)
+        }
         if (ref.t2.Text != ref.prefix) {
             ref.t2.Text := ref.prefix
         }
@@ -1712,6 +1744,7 @@ ApplyLiveStatusLines(ref, lines) {
         if ref.t3shown {
             ref.t3.Visible := false
             ref.t3shown := false
+            ref.t2.Move(, , ref.fullW)
         }
         LiveCountdownRedMap[ref.t3.Hwnd] := false
         if (ref.t2.Text != lines[2]) {
@@ -1719,44 +1752,79 @@ ApplyLiveStatusLines(ref, lines) {
         }
     }
 }
-
-; True only when every detected monitor has "Auto dim when idle" turned on
-AllMonitorsAutoEnabled() {
+; True when at least one detected monitor has "Auto dim when idle" turned on
+AnyMonitorAutoEnabled() {
     global Primary_Auto_Enabled
+    if Primary_Auto_Enabled {
+        return true
+    }
     priIdx := MonitorGetPrimary()
     Loop GetDetectedMonitorCount() {
-        if (A_Index = priIdx) {
-            if !Primary_Auto_Enabled {
-                return false
-            }
-        } else if !GetExtraMonSetting(A_Index, "Auto") {
-            return false
+        if (A_Index != priIdx && GetExtraMonSetting(A_Index, "Auto")) {
+            return true
         }
     }
-    return true
+    return false
 }
 
 ; What the Live Status boxes show while it is switched off
 LiveStatusOffLines() {
-    return ["Live Status is off", "Turn on Auto dim for every monitor to use it (saves CPU)."]
+    return ["Live Status is off", "Turn on Auto dim for at least one monitor to use it (saves CPU)."]
+}
+
+; [live-fast] The Live Status timer runs fast only while it can be seen. Hidden / minimized it just re-checks visibility once a
+; second; on a tab without a Live Status box it re-checks every 250 ms (so a switch to a Monitor tab is picked up quickly).
+StartLiveStatusTimer() {
+    global LiveStatusPeriodMs, LIVE_STATUS_FAST_MS
+    LiveStatusPeriodMs := LIVE_STATUS_FAST_MS
+    SetTimer(SyncLiveStatusBoxes, LIVE_STATUS_FAST_MS)
+}
+
+StopLiveStatusTimer() {
+    global LiveStatusPeriodMs, LiveStatusFast
+    SetTimer(SyncLiveStatusBoxes, 0)
+    LiveStatusPeriodMs := 0
+    LiveStatusFast := false
 }
 
 SyncLiveStatusBoxes(*) {
     if IsWindowDragActive() {    ; [smooth-1]
         return
     }
-    global SettingsGui, SettingsTabsCtrl, LiveStatusRefs
+    global SettingsGui, SettingsTabsCtrl, LiveStatusRefs, LiveStatusFast, LiveStatusPeriodMs
+    global LIVE_STATUS_FAST_MS, LIVE_STATUS_TAB_MS, LIVE_STATUS_IDLE_MS
     if (!IsObject(SettingsGui) || LiveStatusRefs.Length = 0) {
-        SetTimer(SyncLiveStatusBoxes, 0)
+        StopLiveStatusTimer()
         return
     }
     ; Settings minimized or hidden: nothing is visible, so skip all work
+    visible := true
     try {
         if (WinGetMinMax("ahk_id " SettingsGui.Hwnd) = -1 || !DllCall("IsWindowVisible", "Ptr", SettingsGui.Hwnd, "Int")) {
-            return
+            visible := false
         }
     }
-      if !AllMonitorsAutoEnabled() {
+    curTab := 0
+    try curTab := SettingsTabsCtrl.Value
+    onLiveTab := false
+    if visible {
+        for ref in LiveStatusRefs {
+            if (ref.tab = curTab) {
+                onLiveTab := true
+                break
+            }
+        }
+    }
+    LiveStatusFast := (visible && onLiveTab)
+    wantMs := !visible ? LIVE_STATUS_IDLE_MS : (onLiveTab ? LIVE_STATUS_FAST_MS : LIVE_STATUS_TAB_MS)
+    if (wantMs != LiveStatusPeriodMs) {
+        LiveStatusPeriodMs := wantMs
+        SetTimer(SyncLiveStatusBoxes, wantMs)
+    }
+    if (!visible || !onLiveTab) {
+        return
+    }
+      if !AnyMonitorAutoEnabled() {
         off := LiveStatusOffLines()
         for ref in LiveStatusRefs {
             try ApplyLiveStatusLines(ref, off)
@@ -1984,12 +2052,12 @@ OnCheckboxCustomDraw(chkCtrl, lParam) {
     GdipFillCircle(gfx, knobX, ty + 3, knobD, knobCol)
     DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gfx)
 
-    ; label
+; label
     hFont := DllCall("SendMessage", "Ptr", chkCtrl.Hwnd, "UInt", 0x0031, "Ptr", 0, "Ptr", 0, "Ptr")
     oldFont := hFont ? DllCall("SelectObject", "Ptr", hdc, "Ptr", hFont, "Ptr") : 0
-    txtCol := enabled ? (UI_Dark_Mode ? 0xFFFFFF : 0x000000) : (UI_Dark_Mode ? 0x776E6E : 0xA69E9A)
-    DllCall("SetTextColor", "Ptr", hdc, "UInt", txtCol)
+    txtCol := enabled ? (UI_Dark_Mode ? 0xFFFFFF : 0x000000) : (UI_Dark_Mode ? 0x776E6E : 0x9A9EA6)
     DllCall("SetBkMode", "Ptr", hdc, "Int", 1)
+    DllCall("SetTextColor", "Ptr", hdc, "UInt", txtCol)
     textRc := Buffer(16, 0)
     NumPut("Int", l + tw + 10, "Int", t, "Int", r, "Int", b, textRc)
     DllCall("DrawTextW", "Ptr", hdc, "Str", chkCtrl.Text, "Int", -1, "Ptr", textRc.Ptr, "UInt", 0x8024)   ; LEFT|VCENTER|SINGLELINE|END_ELLIPSIS
@@ -2716,8 +2784,8 @@ HotkeyLabel(hwnd) {
     if (value = "") {
         return "None"
     }
-    label := ""
-    while (StrLen(value) > 1) {
+  label := ""
+    while (StrLen(value) >= 1) {
         ch := SubStr(value, 1, 1)
         part := (ch = "^") ? "Ctrl" : (ch = "!") ? "Alt" : (ch = "+") ? "Shift" : (ch = "#") ? "Win" : ""
         if (part = "") {
@@ -2726,7 +2794,7 @@ HotkeyLabel(hwnd) {
         label .= part " + "
         value := SubStr(value, 2)
     }
-    return label (StrLen(value) = 1 ? StrUpper(value) : value)
+    return (value = "") ? RTrim(label, " +") : (label (StrLen(value) = 1 ? StrUpper(value) : value))
 }
 
 ; Themed column headers for tables. Returns "" for notifications that are not ours.
@@ -2921,7 +2989,16 @@ BackdropSupported() {
     return ok
 }
 
-BackdropModes() {
+ResetWindowStyleFromTray() {
+    global UI_Backdrop, SettingsGui
+    UI_Backdrop := "none"
+    if IsObject(SettingsGui) {
+        ReapplyUiTheme()      ; Settings is open: it gets rebuilt without the backdrop
+        return
+    }
+    DoReapplyUiTheme()        ; refresh palette, menus and tray right now, and queue the save
+    OpenSettingsGui()         ; then show Settings with the plain style
+}BackdropModes() {
     return ["none", "mica", "micaalt", "acrylic"]
 }
 
@@ -2933,6 +3010,106 @@ BackdropIndex() {
         }
     }
     return 1
+}
+
+OnBackdropDropdownChange(ddl) {
+    global UI_Backdrop
+    mode := BackdropModes()[ddl.Value]
+    if (UI_Backdrop = "none" && mode != "none") {
+        msg := "Window backdrops (Mica / Mica Alt / Acrylic) are experimental.`n`n"
+        msg .= "On some systems the text in this window may not display.`n`n"
+        msg .= "If that happens:`n"
+        msg .= "  - Hold Shift while launching OLED Engine to start with the backdrop off, or`n"
+        msg .= "  - Right-click the tray icon and choose 'Reset Window Style (Backdrop Off)'.`n`n"
+        msg .= "Turn the backdrop on?"
+        if (MsgBox(msg, "OLED Engine - Backdrop (experimental)", "YesNo Icon! 262144") != "Yes") {
+            ddl.Choose(1)
+            return
+        }
+    }
+    ApplyBackdropChoice(mode)
+}
+
+; Mica / Mica Alt / Acrylic can fail to draw when the window lands on another monitor (different HDR mode, scale or graphics
+; adapter). The app paints black on glass, so the window then turns see-through. After a move to another monitor, ask Windows
+; to build the backdrop again for the new monitor.
+OnSettingsExitSizeMove(wParam, lParam, msg, hwnd) {
+    global ThemeBackdropActive, SettingsGui
+    if (!ThemeBackdropActive || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
+        return
+    }
+    BackdropCheckMonitorNow(hwnd)    ; safety net: re-check once when the drag ends
+}
+
+OnSettingsDpiChanged(wParam, lParam, msg, hwnd) {
+    global ThemeBackdropActive, SettingsGui
+    if (!ThemeBackdropActive || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
+        return
+    }
+    BackdropCheckMonitorNow(hwnd)
+}
+
+; WM_WINDOWPOSCHANGED: arrives on every step of a drag (and on Win+Shift+Arrow moves), so the style switches mid-drag.
+OnSettingsPosChanged(wParam, lParam, msg, hwnd) {
+    global ThemeBackdropActive, SettingsGui
+    if (!ThemeBackdropActive || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
+        return
+    }
+    BackdropCheckMonitorNow(hwnd)
+}
+
+; Mica / Mica Alt / Acrylic over GDI-drawn controls does not survive on every monitor (observed: the controls vanish on a second
+; monitor with another refresh rate, while a screenshot still shows them). So the glass is only used while the window is fully
+; inside the MAIN monitor. As soon as any part of it reaches another monitor (any non-main monitor, however many there are), the
+; SAME window switches to the plain solid style in place: no material, no extended glass. The app already paints every background
+; black, so it simply becomes a solid black window with everything visible. No rebuild, so the window does not jump back to the
+; center and unsaved edits are kept. Once it is fully back on the main monitor the backdrop returns.
+BackdropCheckMonitorNow(hwnd) {
+    global ThemeBackdropActive
+    static mode := Map()    ; hwnd -> "glass" / "solid"
+    if (!ThemeBackdropActive || !hwnd || !DllCall("IsWindow", "Ptr", hwnd, "Int") || DllCall("IsIconic", "Ptr", hwnd, "Int")) {
+        return
+    }
+    try {
+        WinGetPos(&wx, &wy, &ww, &wh, hwnd)
+        MonitorGet(MonitorGetPrimary(), &ml, &mt, &mr, &mb)
+    } catch {
+        return
+    }
+    want := (wx >= ml && wy >= mt && wx + ww <= mr && wy + wh <= mb) ? "glass" : "solid"
+    have := mode.Has(hwnd) ? mode[hwnd] : "glass"
+    if (want = have) {
+        return
+    }
+    mode[hwnd] := want
+    if (want = "solid") {
+        ApplyBackdropSolid(hwnd)
+    } else {
+        ApplyBackdropGlass(hwnd)
+    }
+}
+
+; Only the DWM attributes change (cheap, no frame rebuild, no repaint): the client area is already painted black, so the switch is
+; invisible apart from the title bar.
+ApplyBackdropSolid(hwnd) {
+    global ThemeBorderRgb
+    noMargins := Buffer(16, 0)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 38, "Int*", 1, "UInt", 4)    ; DWMSBT_NONE
+    try DllCall("dwmapi\DwmExtendFrameIntoClientArea", "Ptr", hwnd, "Ptr", noMargins)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 35, "UInt*", 0x000000, "UInt", 4)    ; black title bar
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 34, "UInt*", RgbToBgr(ThemeBorderRgb), "UInt", 4)
+}
+
+ApplyBackdropGlass(hwnd) {
+    global UI_Backdrop, ThemeTextRgb
+    backdropType := (UI_Backdrop = "mica") ? 2 : (UI_Backdrop = "acrylic") ? 3 : 4
+    margins := Buffer(16, 0xFF)
+    try DllCall("dwmapi\DwmExtendFrameIntoClientArea", "Ptr", hwnd, "Ptr", margins)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 38, "Int*", backdropType, "UInt", 4)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 35, "UInt*", 0xFFFFFFFE, "UInt", 4)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 36, "UInt*", RgbToBgr(ThemeTextRgb), "UInt", 4)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 34, "UInt*", 0xFFFFFFFE, "UInt", 4)
+    SetTimer(() => (DllCall("IsWindow", "Ptr", hwnd, "Int") ? DllCall("RedrawWindow", "Ptr", hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0581) : 0), -20)    ; one no-erase repaint, outside the move message
 }
 
 ApplyBackdropChoice(mode) {
@@ -2966,7 +3143,6 @@ ApplyBackdropChoice(mode) {
     }
     ReapplyUiTheme()
 }
-
 ; Theme settings are stored in the script text when running the .ahk, so every save rewrites the script file. Doing that
 ; once per click (or inside a window rebuild) is slow and can stall, so saves are collected: only the last request in a
 ; burst runs, ~1.5 s after the last change, and never while a rebuild / color dialog is active.
@@ -3536,7 +3712,7 @@ OpenSettingsGui(initialTab := 0) {
                 }
                 SettingsGui.Show()
                 SyncLiveHdrIndicators()
-                SetTimer(SyncLiveStatusBoxes, 500)
+                StartLiveStatusTimer()
                 SyncSettingsLiveRefreshTimer()
                 SetTimer(SyncSettingsLiveRefreshTimer, 1000)
                 return
@@ -3709,50 +3885,50 @@ OpenSettingsGui(initialTab := 0) {
         boxTimers := AddSectionBox(g, lay.bx, 164, lay.bw, 92, priSepInitial ? "SDR Idle Delay  (0 = Disabled)" : "Idle Delay  (0 = Disabled)", UI_Dark_Mode)
         t1 := g.AddText("x" lay.ix " y188 w" lay.lblW " +0x100", "Desktop (s)")
         edtSdrDesk := g.AddEdit("x" lay.e1 " y185 w" lay.edW " Number")
-        udSdrDesk := g.AddUpDown("Range0-3600", Primary_SDR_Desktop_Sec)
+        udSdrDesk := g.AddUpDown("+0x80 Range0-3600", Primary_SDR_Desktop_Sec)
         RegisterTip(t1, tipDesktopSec " Set to 0 to disable.")
         RegisterTip(edtSdrDesk, tipDesktopSec " Set to 0 to disable.")
 
         t2 := g.AddText("x" lay.c2x " y188 w" lay.lblW " +0x100", "Standard Game (s)")
         edtSdrNorm := g.AddEdit("x" lay.e2 " y185 w" lay.edW " Number")
-        udSdrNorm := g.AddUpDown("Range0-3600", Primary_SDR_Normal_Sec)
+        udSdrNorm := g.AddUpDown("+0x80 Range0-3600", Primary_SDR_Normal_Sec)
         RegisterTip(t2, tipNormGameSec " Set to 0 to disable.")
         RegisterTip(edtSdrNorm, tipNormGameSec " Set to 0 to disable.")
 
         t3 := g.AddText("x" lay.ix " y218 w" lay.lblW " +0x100", "Competitive Game (s)")
         edtSdrComp := g.AddEdit("x" lay.e1 " y215 w" lay.edW " Number")
-        udSdrComp := g.AddUpDown("Range0-3600", Primary_SDR_Comp_Sec)
+        udSdrComp := g.AddUpDown("+0x80 Range0-3600", Primary_SDR_Comp_Sec)
         RegisterTip(t3, tipCompGameSec " Set to 0 to disable.")
         RegisterTip(edtSdrComp, tipCompGameSec " Set to 0 to disable.")
 
         t4 := g.AddText("x" lay.c2x " y218 w" lay.lblW " +0x100", "Paused Video (s)")
         edtSdrPause := g.AddEdit("x" lay.e2 " y215 w" lay.edW " Number")
-        udSdrPause := g.AddUpDown("Range0-3600", Primary_SDR_Paused_Sec)
+        udSdrPause := g.AddUpDown("+0x80 Range0-3600", Primary_SDR_Paused_Sec)
         RegisterTip(t4, tipPausedSec " Set to 0 to disable.")
         RegisterTip(edtSdrPause, tipPausedSec " Set to 0 to disable.")
 
         boxHdr := AddSectionBox(g, lay.bx, 264, lay.bw, 92, "HDR Idle Delay  (0 = Disabled)", UI_Dark_Mode)
         t5 := g.AddText("x" lay.ix " y288 w" lay.lblW " +0x100", "Desktop (s)")
         edtHdrDesk := g.AddEdit("x" lay.e1 " y285 w" lay.edW " Number")
-        udHdrDesk := g.AddUpDown("Range0-3600", Primary_HDR_Desktop_Sec)
+        udHdrDesk := g.AddUpDown("+0x80 Range0-3600", Primary_HDR_Desktop_Sec)
         RegisterTip(t5, tipDesktopSec " Set to 0 to disable.")
         RegisterTip(edtHdrDesk, tipDesktopSec " Set to 0 to disable.")
 
         t6 := g.AddText("x" lay.c2x " y288 w" lay.lblW " +0x100", "Standard Game (s)")
         edtHdrNorm := g.AddEdit("x" lay.e2 " y285 w" lay.edW " Number")
-        udHdrNorm := g.AddUpDown("Range0-3600", Primary_HDR_Normal_Sec)
+        udHdrNorm := g.AddUpDown("+0x80 Range0-3600", Primary_HDR_Normal_Sec)
         RegisterTip(t6, tipNormGameSec " Set to 0 to disable.")
         RegisterTip(edtHdrNorm, tipNormGameSec " Set to 0 to disable.")
 
         t7 := g.AddText("x" lay.ix " y318 w" lay.lblW " +0x100", "Competitive Game (s)")
         edtHdrComp := g.AddEdit("x" lay.e1 " y315 w" lay.edW " Number")
-        udHdrComp := g.AddUpDown("Range0-3600", Primary_HDR_Comp_Sec)
+        udHdrComp := g.AddUpDown("+0x80 Range0-3600", Primary_HDR_Comp_Sec)
         RegisterTip(t7, tipCompGameSec " Set to 0 to disable.")
         RegisterTip(edtHdrComp, tipCompGameSec " Set to 0 to disable.")
 
         t8 := g.AddText("x" lay.c2x " y318 w" lay.lblW " +0x100", "Paused Video (s)")
         edtHdrPause := g.AddEdit("x" lay.e2 " y315 w" lay.edW " Number")
-        udHdrPause := g.AddUpDown("Range0-3600", Primary_HDR_Paused_Sec)
+        udHdrPause := g.AddUpDown("+0x80 Range0-3600", Primary_HDR_Paused_Sec)
         RegisterTip(t8, tipPausedSec " Set to 0 to disable.")
         RegisterTip(edtHdrPause, tipPausedSec " Set to 0 to disable.")
 
@@ -3785,7 +3961,7 @@ OpenSettingsGui(initialTab := 0) {
 
         btnTestPri := g.AddButton("x" lay.ix " y490 w132 h26", "Test Dim (3s)")
         RegisterTip(btnTestPri, "Previews Monitor 1's current Dim Level and Fade Speed for 3 seconds.")
-        btnTestPri.OnEvent("Click", (*) => PreviewPrimaryDim(sldPriDark.Value, sldPriHdrDark.Value, sldPriFade.Value, QueryWindowsPrimaryHdrState()))
+        btnTestPri.OnEvent("Click", (*) => PreviewPrimaryDim(sldPriDark.Value, sldPriHdrDark.Value, sldPriFade.Value, QueryWindowsPrimaryHdrState(), priHdrInfo.supported && !!chkHdrSdr.Value))
 
         btnResetPri := g.AddButton("x" (lay.ir - lay.rstW) " y490 w" lay.rstW " h26", "Reset Defaults")
         RegisterTip(btnResetPri, "Restores Monitor 1 delays, dim levels, fade speed, and HDR options to their default values.")
@@ -3968,27 +4144,29 @@ OpenSettingsGui(initialTab := 0) {
         isCareAlert := (careSt.state >= 1)
 
         AddSectionBox(g, lay.bx, 46, lay.bw, 84, "Desktop Icons && Cursor  (0 = Disabled)", UI_Dark_Mode)
-        chkDeskHide := g.AddCheckbox("x42 y68 w" ((lay.iw - 156) // 2) " Checked" Desktop_Hide_Enabled, "Fade desktop icons on idle")
+               chkDeskHide := g.AddCheckbox("x42 y68 w" ((lay.iw - 156) // 2) " Checked" Desktop_Hide_Enabled, "Hide desktop icons on idle")
         StyleControlTheme(chkDeskHide, UI_Dark_Mode)
         chkCursorHide := g.AddCheckbox("x" (42 + (lay.iw - 156) // 2) " y68 w" ((lay.iw - 156) // 2) " Checked" Cursor_Hide_Enabled, "Hide cursor on idle")
         StyleControlTheme(chkCursorHide, UI_Dark_Mode)
         CursorHideChkCtrl := chkCursorHide
-        RegisterTip(chkDeskHide, "Hides the mouse cursor and fades desktop icons when idle. Press Ctrl+Alt+C anytime to bring the cursor back.")
+       RegisterTip(chkDeskHide, "Hides the mouse cursor and desktop icons when idle. Press Ctrl+Alt+C anytime to bring the cursor back.")
 
         t21 := g.AddText("x" (lay.ir - 148) " y70 w86 +0x100", "Idle Delay (s)")
         StyleControlTheme(t21, UI_Dark_Mode)
         edtDeskIdle := g.AddEdit("x" (lay.ir - 54) " y66 w54 Number")
         StyleControlTheme(edtDeskIdle, UI_Dark_Mode)
         edtDeskIdle.OnEvent("Change", MarkSettingsDirty)
-        udDesk := g.AddUpDown("Range0-3600", Desktop_Idle_Sec)
+        udDesk := g.AddUpDown("+0x80 Range0-3600", Desktop_Idle_Sec)
                 tIconFade := g.AddText("x" lay.ix " y95 w72 +0x100", "Fade")
         StyleControlTheme(tIconFade, UI_Dark_Mode)
         sldIconFade := g.AddSlider("x" (lay.ix + 74) " y93 w" (lay.colW - 74 - 58) " NoTicks ToolTip +AltSubmit Range0-2000", Icon_Fade_Ms)
         txtIconFade := g.AddText("x" (lay.ix + lay.colW - 54) " y95 w54 +0x100", Icon_Fade_Ms " ms")
         StyleControlTheme(sldIconFade, UI_Dark_Mode)
         sldIconFade.OnEvent("Change", (*) => (txtIconFade.Text := sldIconFade.Value " ms", DllCall("RedrawWindow", "Ptr", sldIconFade.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0101), MarkSettingsDirty()))
-        RegisterTip(sldIconFade, "How long desktop icons take to fade out when idle and back in on wake. 0 = instant (no fade).")
-        RegisterTip(t21, "Idle delay (in seconds) before hiding the mouse cursor and fading out desktop icons.")
+                for c in [tIconFade, sldIconFade, txtIconFade] {
+            c.Visible := false    ; icons now hide instantly (a fade flashed black), so the fade slider is hidden
+        }
+        RegisterTip(t21, "Idle delay (in seconds) before hiding the mouse cursor and hiding desktop icons.")
         RegisterTip(edtDeskIdle, "Idle delay (in seconds) before hiding the mouse cursor and fading out desktop icons.")
 
                deskIconCtrls  := [tIconFade, sldIconFade, txtIconFade]
@@ -3999,7 +4177,7 @@ OpenSettingsGui(initialTab := 0) {
             (markDirty ? MarkSettingsDirty() : 0)
         )
         chkDeskHide.OnEvent("Click", (*) => syncDeskHideState(true))
-        chkCursorHide.OnEvent("Click", (*) => (SetCursorHideEnabled(chkCursorHide.Value), syncDeskHideState(true)))
+        chkCursorHide.OnEvent("Click", (*) => syncDeskHideState(true))
         syncDeskHideState(false)
 
         boxCareRefresh := AddSectionBox(g, lay.bx, 138, lay.bw, 180, "Pixel Refresh", UI_Dark_Mode)
@@ -4170,7 +4348,8 @@ OpenSettingsGui(initialTab := 0) {
         btnEyedropper  := g.AddButton("x260 y65 w88 h26", "Eyedropper")
         btnAccent      := g.AddButton("x352 y65 w62 h26", "Accent")
         btnResetColor  := g.AddButton("x418 y65 w52 h26", "Reset")
-        ddlBackdrop    := g.AddDropDownList("x478 y66 w" Min(160, Max(110, lay.ir - 478)) " Choose" BackdropIndex(), ["Backdrop: None", "Backdrop: Mica", "Backdrop: Mica Alt", "Backdrop: Acrylic"])
+                ddlW := 160
+        ddlBackdrop    := g.AddDropDownList("x" Max(478, lay.ir - ddlW) " y66 w" ddlW " Choose" BackdropIndex(), ["Backdrop: None", "Backdrop: Mica", "Backdrop: Mica Alt", "Backdrop: Acrylic"])
         colorNow := ((UI_Custom_Color != "") ? ("#" UI_Custom_Color) : "Default") " / " ((UI_Accent_Mode = "custom" && UI_Accent_Color != "") ? ("#" UI_Accent_Color) : "Windows")
         StyleControlTheme(ddlBackdrop, UI_Dark_Mode)
         if !BackdropSupported() {
@@ -4180,7 +4359,12 @@ OpenSettingsGui(initialTab := 0) {
         StyleControlTheme(btnEyedropper, UI_Dark_Mode)
         StyleControlTheme(btnAccent, UI_Dark_Mode)
         StyleControlTheme(btnResetColor, UI_Dark_Mode)
-        ddlBackdrop.OnEvent("Change", (*) => ApplyBackdropChoice(BackdropModes()[ddlBackdrop.Value]))
+        if ThemeBackdropActive {
+        chkDarkMode.Enabled    := false
+        btnCustomColor.Enabled := false
+        btnEyedropper.Enabled  := false
+        }
+        ddlBackdrop.OnEvent("Change", (*) => OnBackdropDropdownChange(ddlBackdrop))
         btnCustomColor.OnEvent("Click", (*) => PickCustomUiColor())
         btnEyedropper.OnEvent("Click", (*) => StartColorEyedropper())
         btnAccent.OnEvent("Click", (*) => ShowAccentMenu(btnAccent))
@@ -4189,8 +4373,8 @@ OpenSettingsGui(initialTab := 0) {
         RegisterTip(btnEyedropper, "Sample any pixel color on your screen as the background. Left-click to pick, Right-click or Esc to cancel.")
         RegisterTip(btnAccent, "Choose the accent color (sliders, checkboxes, selected tab): follow Windows, or pick your own.")
         RegisterTip(btnResetColor, "Goes back to the plain Dark or Light theme.")
-        RegisterTip(ddlBackdrop, BackdropSupported()
-            ? "Window material behind the menu / Settings UI. Mica and Mica Alt tint with your wallpaper, Acrylic is see-through blur. While one is on, Dark / Light mode decides the colors and the custom background color is not used (the accent color still is)."
+                        RegisterTip(ddlBackdrop, BackdropSupported()
+            ? "EXPERIMENTAL. Window material behind the menu / Settings UI. On some systems text may not display. If that happens, hold Shift while launching the app or use the tray item 'Reset Window Style'. While a backdrop is on, the window stays in Dark mode and the custom background color is off (the accent color still works)."
             : "Needs Windows 11 version 22H2 (build 22621) or newer.")
 
         AddSectionBox(g, lay.bx, 112, lay.bw, 56, "Startup", UI_Dark_Mode)
@@ -4563,6 +4747,14 @@ OpenSettingsGui(initialTab := 0) {
         boxLog := AddSectionBox(g, lay.bx, aboutY, lay.bw, 24 + logEditH + 14, logTitleText, UI_Dark_Mode)
         txtLogTitle := boxLog.title
         changelogEntries := [
+            ["Version", "2.1.3"],
+            ["New", "Tray Check for Updates: Added a `"Check for Updates`" option directly to the system tray menu for quick access and so you can update to the latest version even if the Settings GUI is inaccessible."],
+            ["New", "Report a Bug Button: Added a `"Report a Bug`" button to the right end of the Silent Crash row in Help / About, opening the GitHub issue template picker directly."],
+            ["New", "Safe Launch & Tray Failsafes: Hold Shift at startup (or pass /safe) to launch with the window backdrop disabled, or use the new `"Reset Window Style (Backdrop Off)`" tray item to reopen Settings in the plain style."],
+            ["Fixes", "Missing Settings Text with Window Backdrops: Disabled Mica / Mica Alt backdrops by default and marked them experimental to fix invisible GDI text on affected systems. Enabling a backdrop now forces Dark mode and disables Custom Color and Eyedropper to prevent rendering conflicts."],
+            ["Performance", "General performance fixes"],
+            ["Improvements", "Desktop Icon Hiding Cleanup: Hidden the inactive fade slider and renamed the setting and tray item to `"Hide desktop icons on idle`", keeping icons instant-hide without a cover-window fade to avoid HDR and selection-box issues."],
+            ["Improvements", "Theme & Backdrop Layout: Moved the Backdrop dropdown to the right edge of the Theme row and removed the Yes/No experimental confirmation popup."],
             ["Version", "2.1.2"],
             ["New", "Diagnostic Self-Test: Added an automated self-test run inside the Ctrl+Alt+H diagnostic report to verify feature functionality."],
             ["Fixes", "Live Status Process Accuracy: Fixed live status displaying an incorrect line instead of the observed process."],
@@ -4640,11 +4832,12 @@ OpenSettingsGui(initialTab := 0) {
         RegisterTip(txtLogTitle, "Click to open the release notes in a large, resizable window.")
         aboutY += 24 + logEditH + 14 + 8
 
-                helpLines := [
+              helpLines := [
             "• 0 = Disabled: an idle delay (s) or dim level (%) of 0 turns that category off.",
             "• Monitors 2–5: each display is independent; activity wakes only that display.",
             "• Hotkeys: none by default. Record one per monitor in the Hotkeys tab.",
-            "• Cursor missing? Press Ctrl+Alt+C to bring it back instantly."
+            "• Cursor missing? Press Ctrl+Alt+C to bring it back instantly.",
+            "• Diagnostics: press Ctrl+Alt+H anytime to open the live state and self-test report."
              ]
 
         aboutLater := []
@@ -4681,6 +4874,12 @@ OpenSettingsGui(initialTab := 0) {
             DirCreate(A_ScriptDir "\logs"),
             Run('"' A_ScriptDir '\logs"')
         ))
+        btnBugReport := g.AddButton("x" (lay.ir - 150) " y" crashBtnY " w150 h26", "🐞  Report a Bug")
+        StyleControlTheme(btnBugReport, UI_Dark_Mode)
+        aboutLater.Push(btnBugReport)
+        RegisterTip(btnBugReport, "Opens the OLED Engine GitHub issues page in your browser so you can report a bug or suggest a feature. Please include your version (v" APP_VERSION ") and your Windows build.")
+        btnBugReport.OnEvent("Click", (*) => Run(BUGREPORT_URL))
+
         crashBoxH := crashBtnY - aboutY + 26 + 14
         boxCrash.Move(, , , crashBoxH)
         aboutY += crashBoxH
@@ -4749,8 +4948,8 @@ OpenSettingsGui(initialTab := 0) {
                 chkDimSound.Value, chkWakeSound.Value, sldSoundVol.Value,
                 edtSdrDesk.Value, edtSdrNorm.Value, edtSdrComp.Value, edtSdrPause.Value,
                 edtHdrDesk.Value, edtHdrNorm.Value, edtHdrComp.Value, edtHdrPause.Value,
-                extraMonTabCtrls,
-                chkDeskHide.Value, edtDeskIdle.Value, sldIconFade.Value,
+             extraMonTabCtrls,
+                chkDeskHide.Value, chkCursorHide.Value, edtDeskIdle.Value, sldIconFade.Value,
                 chkStartWin.Value, chkStartMin.Value, chkCareTbar.Value,
                 edtCompGames.Value, edtExcludedProcs.Value, trayDraftRef, hkControlsMap,
                 edtMediaPlayers.Value, edtBrowsers.Value
@@ -4768,7 +4967,7 @@ OpenSettingsGui(initialTab := 0) {
         ; the window is shown BEFORE its live-update timers are armed, so none of them can fire in the middle of Show
         ShowWithFade(g, "AutoSize Center", 70)
         SetTimer(SyncLiveHdrIndicators, 1500)
-        SetTimer(SyncLiveStatusBoxes, 500)
+        StartLiveStatusTimer()
         SetTimer(PollHoverTooltip, 80)
         SyncSettingsLiveRefreshTimer()
         SetTimer(SyncSettingsLiveRefreshTimer, 1000)
@@ -4848,50 +5047,50 @@ BuildExtraMonitorTab(g, tabs, tabIdx, mIdx, darkMode) {
     boxTimers := AddSectionBox(g, lay.bx, 164, lay.bw, 92, hdrSdrInit ? "SDR Idle Delay  (0 = Disabled)" : "Idle Delay  (0 = Disabled)", darkMode)
     t1 := g.AddText("x" lay.ix " y188 w" lay.lblW " +0x100", "Desktop (s)")
     edtSdrDesk := g.AddEdit("x" lay.e1 " y185 w" lay.edW " Number")
-    udSdrDesk := g.AddUpDown("Range0-3600", sdrDeskInit)
+    udSdrDesk := g.AddUpDown("+0x80 Range0-3600", sdrDeskInit)
     RegisterTip(t1, tipDesktopSec " Set to 0 to disable.")
     RegisterTip(edtSdrDesk, tipDesktopSec " Set to 0 to disable.")
 
     t2 := g.AddText("x" lay.c2x " y188 w" lay.lblW " +0x100", "Standard Game (s)")
     edtSdrNorm := g.AddEdit("x" lay.e2 " y185 w" lay.edW " Number")
-    udSdrNorm := g.AddUpDown("Range0-3600", sdrNormInit)
+    udSdrNorm := g.AddUpDown("+0x80 Range0-3600", sdrNormInit)
     RegisterTip(t2, tipNormGameSec " Set to 0 to disable.")
     RegisterTip(edtSdrNorm, tipNormGameSec " Set to 0 to disable.")
 
     t3 := g.AddText("x" lay.ix " y218 w" lay.lblW " +0x100", "Competitive Game (s)")
     edtSdrComp := g.AddEdit("x" lay.e1 " y215 w" lay.edW " Number")
-    udSdrComp := g.AddUpDown("Range0-3600", sdrCompInit)
+    udSdrComp := g.AddUpDown("+0x80 Range0-3600", sdrCompInit)
     RegisterTip(t3, tipCompGameSec " Set to 0 to disable.")
     RegisterTip(edtSdrComp, tipCompGameSec " Set to 0 to disable.")
 
     t4 := g.AddText("x" lay.c2x " y218 w" lay.lblW " +0x100", "Paused Video (s)")
     edtSdrPause := g.AddEdit("x" lay.e2 " y215 w" lay.edW " Number")
-    udSdrPause := g.AddUpDown("Range0-3600", sdrPauseInit)
+    udSdrPause := g.AddUpDown("+0x80 Range0-3600", sdrPauseInit)
     RegisterTip(t4, tipPausedSec " Set to 0 to disable.")
     RegisterTip(edtSdrPause, tipPausedSec " Set to 0 to disable.")
 
     boxHdr := AddSectionBox(g, lay.bx, 264, lay.bw, 92, "HDR Idle Delay  (0 = Disabled)", darkMode)
     t5 := g.AddText("x" lay.ix " y288 w" lay.lblW " +0x100", "Desktop (s)")
     edtHdrDesk := g.AddEdit("x" lay.e1 " y285 w" lay.edW " Number")
-    udHdrDesk := g.AddUpDown("Range0-3600", hdrDeskInit)
+    udHdrDesk := g.AddUpDown("+0x80 Range0-3600", hdrDeskInit)
     RegisterTip(t5, tipDesktopSec " Set to 0 to disable.")
     RegisterTip(edtHdrDesk, tipDesktopSec " Set to 0 to disable.")
 
     t6 := g.AddText("x" lay.c2x " y288 w" lay.lblW " +0x100", "Standard Game (s)")
     edtHdrNorm := g.AddEdit("x" lay.e2 " y285 w" lay.edW " Number")
-    udHdrNorm := g.AddUpDown("Range0-3600", hdrNormInit)
+    udHdrNorm := g.AddUpDown("+0x80 Range0-3600", hdrNormInit)
     RegisterTip(t6, tipNormGameSec " Set to 0 to disable.")
     RegisterTip(edtHdrNorm, tipNormGameSec " Set to 0 to disable.")
 
     t7 := g.AddText("x" lay.ix " y318 w" lay.lblW " +0x100", "Competitive Game (s)")
     edtHdrComp := g.AddEdit("x" lay.e1 " y315 w" lay.edW " Number")
-    udHdrComp := g.AddUpDown("Range0-3600", hdrCompInit)
+    udHdrComp := g.AddUpDown("+0x80 Range0-3600", hdrCompInit)
     RegisterTip(t7, tipCompGameSec " Set to 0 to disable.")
     RegisterTip(edtHdrComp, tipCompGameSec " Set to 0 to disable.")
 
     t8 := g.AddText("x" lay.c2x " y318 w" lay.lblW " +0x100", "Paused Video (s)")
     edtHdrPause := g.AddEdit("x" lay.e2 " y315 w" lay.edW " Number")
-    udHdrPause := g.AddUpDown("Range0-3600", hdrPauseInit)
+    udHdrPause := g.AddUpDown("+0x80 Range0-3600", hdrPauseInit)
     RegisterTip(t8, tipPausedSec " Set to 0 to disable.")
     RegisterTip(edtHdrPause, tipPausedSec " Set to 0 to disable.")
 
@@ -5611,6 +5810,9 @@ RefreshThemeColors() {
         UI_Backdrop := "none"
     }
     ThemeBackdropActive := (UI_Backdrop != "none") && BackdropSupported()
+if ThemeBackdropActive {
+    UI_Dark_Mode := true    ; backdrop only reads well with light text, so Light mode is off while one is on
+}
 
     ; with a backdrop on, the window background is the material itself, so the custom background color is kept in the
     ; settings but not used (Dark / Light mode decides the palette instead)
@@ -5953,7 +6155,7 @@ CloseSettingsGui(*) {
     global SettingsGui, SettingsTabsCtrl, SettingsTabDefaultBanner, SettingsTabTipMap, GroupTitleTips, HdrSwitchMap, CareUiRefs
     global SettingsApplyBtn, SettingsHintCtrl, SettingsLastBannerText, isDraggingTrayRow, dragTraySourceRow, lastHoveredKey
     global LiveStatusRefs, lastIconEnforceTick, LiveCountdownRedMap
-    SetTimer(SyncLiveStatusBoxes, 0)
+    StopLiveStatusTimer()
     SetTimer(SyncLiveHdrIndicators, 0)
     SetTimer(SyncSettingsLiveRefreshTimer, 0)
     if isDraggingTrayRow {
@@ -6011,8 +6213,8 @@ CommitSettingsFromGui(
     dimSound, wakeSound, soundVolStep,
     sdrDesk, sdrNorm, sdrComp, sdrPause,
     hdrDesk, hdrNorm, hdrComp, hdrPause,
-    extraMonTabCtrls,
-    deskHide, deskIdle, iconFade,
+   extraMonTabCtrls,
+    deskHide, cursorHide, deskIdle, iconFade,
     startWin, startMin, tbarAutoHide,
     compList, exclList, trayItemsDraft, hkControlsMap,
     mediaList?, browserList?
@@ -6073,14 +6275,14 @@ CommitSettingsFromGui(
     Wake_Sound_Enabled            := !!wakeSound
     Sound_Volume_Step             := IsNumber(soundVolStep) ? Max(0, Min(3, Integer(soundVolStep))) : 2
 
-    Primary_SDR_Desktop_Sec       := IsNumber(sdrDesk)     ? Max(0, Integer(sdrDesk))     : 23
-    Primary_SDR_Normal_Sec        := IsNumber(sdrNorm)     ? Max(0, Integer(sdrNorm))     : 35
-    Primary_SDR_Comp_Sec          := IsNumber(sdrComp)     ? Max(0, Integer(sdrComp))     : 45
-    Primary_SDR_Paused_Sec        := IsNumber(sdrPause)    ? Max(0, Integer(sdrPause))    : 10
-    Primary_HDR_Desktop_Sec       := IsNumber(hdrDesk)     ? Max(0, Integer(hdrDesk))     : 15
-    Primary_HDR_Normal_Sec        := IsNumber(hdrNorm)     ? Max(0, Integer(hdrNorm))     : 23
-    Primary_HDR_Comp_Sec          := IsNumber(hdrComp)     ? Max(0, Integer(hdrComp))     : 23
-    Primary_HDR_Paused_Sec        := IsNumber(hdrPause)    ? Max(0, Integer(hdrPause))    : 10
+    Primary_SDR_Desktop_Sec       := BrowserNum(sdrDesk,  23, 0, 3600)
+    Primary_SDR_Normal_Sec        := BrowserNum(sdrNorm,  35, 0, 3600)
+    Primary_SDR_Comp_Sec          := BrowserNum(sdrComp,  45, 0, 3600)
+    Primary_SDR_Paused_Sec        := BrowserNum(sdrPause, 10, 0, 3600)
+    Primary_HDR_Desktop_Sec       := BrowserNum(hdrDesk,  15, 0, 3600)
+    Primary_HDR_Normal_Sec        := BrowserNum(hdrNorm,  23, 0, 3600)
+    Primary_HDR_Comp_Sec          := BrowserNum(hdrComp,  23, 0, 3600)
+    Primary_HDR_Paused_Sec        := BrowserNum(hdrPause, 10, 0, 3600)
 
     for mIdx, mc in extraMonTabCtrls {
         SetExtraMonSetting(mIdx, "Auto",          mc.chkAuto.Value)
@@ -6101,8 +6303,9 @@ CommitSettingsFromGui(
         SetExtraMonSetting(mIdx, "HdrPause",      IsNumber(mc.edtHdrPause.Value) ? mc.edtHdrPause.Value : 10)
     }
 
-    Desktop_Hide_Enabled          := !!deskHide
-    Desktop_Idle_Sec              := IsNumber(deskIdle)    ? Max(0, Integer(deskIdle))    : 5
+Desktop_Hide_Enabled          := !!deskHide
+    SetCursorHideEnabled(!!cursorHide)
+    Desktop_Idle_Sec              := BrowserNum(deskIdle, 5, 0, 3600)
     Icon_Fade_Ms                  := Max(0, Min(2000, Integer(iconFade)))
     Start_With_Windows            := !!startWin
     Start_Minimized               := !!startMin
@@ -6646,8 +6849,9 @@ CloseStatsPromptGui(*) {
 SetupTrayMenu() {
     global TrayMenuItems, isAutomationPaused, isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed
     global isManualExtraDimOn, isAutoExtraDimmed, manualExtraMonSet, Desktop_Hide_Enabled, isCursorIdleHidden, areDesktopIconsHidden
-    global hMenuAlertIcon, Primary_Auto_Enabled, Extra_Auto_Enabled
+    global hMenuAlertIcon, Primary_Auto_Enabled, Extra_Auto_Enabled, TrayOdTexts
 
+    TrayOdTexts := []
     tray := A_TrayMenu
     tray.Delete()
 
@@ -6656,6 +6860,10 @@ SetupTrayMenu() {
 
     tray.Add("Settings", (*) => OpenSettingsGui())
     tray.Add("Stats", (*) => ShowOledCareStatus())
+    tray.Add("Check for Updates", (*) => CheckForUpdates(false))
+    if (UI_Backdrop != "none") {
+               tray.Add("Reset Window Style (Backdrop Off)", (*) => ResetWindowStyleFromTray())
+    }
     tray.Add()
 
     lastGrp := 0
@@ -6761,7 +6969,7 @@ SetupTrayMenu() {
         }
     }
 
-    tray.Add()
+   tray.Add()
     tray.Add("Exit", (*) => ExitApp())
     tray.Default := "Settings"
     ApplyTrayMenuOwnerDraw()
@@ -6867,12 +7075,12 @@ RefreshTrayHideMenu() {
     global TrayHideMenu, Desktop_Hide_Enabled, Cursor_Hide_Enabled
     TrayHideMenu.Delete()
     TrayHideMenu.Add("Hide Cursor on Idle", ToggleCursorHideNow)
-    TrayHideMenu.Add("Fade Desktop Icons on Idle", ToggleDesktopIconsAndCursorNow)
+    TrayHideMenu.Add("Hide Desktop Icons on Idle", ToggleDesktopIconsAndCursorNow)
     if Cursor_Hide_Enabled {
         TrayHideMenu.Check("Hide Cursor on Idle")
     }
     if Desktop_Hide_Enabled {
-        TrayHideMenu.Check("Fade Desktop Icons on Idle")
+        TrayHideMenu.Check("Hide Desktop Icons on Idle")
     }
 }
 
@@ -7115,14 +7323,20 @@ ToggleDesktopIconsAndCursorNow(*) {
     }
 }
 
-PreviewPrimaryDim(sdrPercent, hdrPercent, fadeMs, isHdrNow) {
-    global isTestingPrimaryDim, isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed, OLED_HDR_SDR_Mode_Enabled
-    pct := (!OLED_HDR_SDR_Mode_Enabled || !isHdrNow) ? sdrPercent : hdrPercent
+PreviewPrimaryDim(sdrPercent, hdrPercent, fadeMs, isHdrNow, sepHdrSdr := "") {
+    global isTestingPrimaryDim, OLED_HDR_SDR_Mode_Enabled
+    static endFn := ""
+    useSep := (sepHdrSdr = "") ? OLED_HDR_SDR_Mode_Enabled : !!sepHdrSdr
+    pct := (!useSep || !isHdrNow) ? sdrPercent : hdrPercent
     alpha := Round(Max(0, Min(100, pct)) * 2.55)
     isTestingPrimaryDim := true
     StartPrimaryOverlayFade(alpha, fadeMs)
     UpdateCursorVisibility()
-    SetTimer(() => EndPrimaryPreview(fadeMs), -3000)
+    if IsObject(endFn) {
+        SetTimer(endFn, 0)
+    }
+    endFn := EndPrimaryPreview.Bind(fadeMs)
+    SetTimer(endFn, -3000)
 }
 
 EndPrimaryPreview(fadeMs) {
@@ -7141,6 +7355,7 @@ EndPrimaryPreview(fadeMs) {
 
 PreviewSingleExtraMonitor(monIdx, sdrPercent, hdrPercent, fadeMs, sepHdrSdr) {
     global isTestingExtraDim
+    static endFn := ""
     if (monIdx > GetDetectedMonitorCount() || monIdx = MonitorGetPrimary()) {
         return
     }
@@ -7148,7 +7363,11 @@ PreviewSingleExtraMonitor(monIdx, sdrPercent, hdrPercent, fadeMs, sepHdrSdr) {
     alpha := Round(Max(0, Min(100, pct)) * 2.55)
     isTestingExtraDim := true
     StartExtraFade(alpha, fadeMs, monIdx)
-    SetTimer(() => EndExtraPreview(fadeMs), -3000)
+    if IsObject(endFn) {
+        SetTimer(endFn, 0)
+    }
+    endFn := EndExtraPreview.Bind(fadeMs)
+    SetTimer(endFn, -3000)
 }
 
 EndExtraPreview(fadeMs) {
@@ -7737,6 +7956,7 @@ BuildPresetsTab(g, dark, tabIdx := 0) {
     }
 
     OnDelete(*) {
+        global presetPinned
         local ix := state["sel"]
         local sp := SelPreset()
         local ans
@@ -7747,6 +7967,10 @@ BuildPresetsTab(g, dark, tabIdx := 0) {
         ans := MsgBox("Delete the preset '" sp.name "'?`n`nThis cannot be undone.", "Delete preset", "YesNo Icon! Default2")
         if (ans != "Yes") {
             return
+        }
+        if PresetIsPinned(sp) {
+            presetPinned := ""
+            InvalidatePresetCache()
         }
         Presets.RemoveAt(ix)
         SaveSoon()
@@ -8212,9 +8436,8 @@ CommitBrowserTab() {
 }
 
 BrowserTabClosed() {
-    global BrowserUi, BrowserPreviewUntil
+    global BrowserUi, BrowserPreviewUntil, BrowserPreviewFadeMs
     BrowserUi := ""
     BrowserPreviewUntil := 0
-BrowserPreviewFadeMs := 350
-Browser_Dim_Fade_Ms := 350
+    BrowserPreviewFadeMs := 350
 }

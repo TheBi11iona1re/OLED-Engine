@@ -297,7 +297,7 @@ GaOnListBoxCommand(wParam, lParam, msg, hwnd) {
 }
 
 GaStyleStatusLabel() {
-    global AutoUI, AutoCfg, DraftCfg, LastAppliedGsyncState, IsGameModeActive
+    global AutoUI, AutoCfg, LastAppliedGsyncState, IsGameModeActive
     if !AutoUI.Has("TxtStatus") {
         return
     }
@@ -308,7 +308,7 @@ GaStyleStatusLabel() {
         return
     }
 
-    gsyncOn := DraftCfg.Has("GsyncEnabled") ? !!DraftCfg["GsyncEnabled"] : (AutoCfg.Has("GsyncEnabled") ? !!AutoCfg["GsyncEnabled"] : true)
+    gsyncOn := AutoCfg.Has("GsyncEnabled") ? !!AutoCfg["GsyncEnabled"] : true
     GaStyle(AutoUI["TxtStatus"], dark, false)
     if (!gsyncOn) {
         colorHex := IsGameModeActive ? "6EE7B7" : (dark ? "D4D4D8" : "374151")
@@ -612,7 +612,7 @@ GetAutomationStatusText() {
 }
 
 GetCountdownStatusText() {
-    global AutoCfg, DraftCfg, PendingAction, ActionDeadline
+    global AutoCfg, PendingAction, ActionDeadline
     if (!AutoCfg.Has("Enabled") || !AutoCfg["Enabled"]) {
         return ""
     }
@@ -623,7 +623,7 @@ GetCountdownStatusText() {
     if (rem <= 0) {
         return ""
     }
-    gsyncOn := DraftCfg.Has("GsyncEnabled") ? !!DraftCfg["GsyncEnabled"] : (AutoCfg.Has("GsyncEnabled") ? !!AutoCfg["GsyncEnabled"] : true)
+    gsyncOn := AutoCfg.Has("GsyncEnabled") ? !!AutoCfg["GsyncEnabled"] : true
     if (!gsyncOn) {
         return (PendingAction = "OFF") ? ("Starting Game Mode in " rem "s...") : ("Reopening apps in " rem "s...")
     }
@@ -667,7 +667,7 @@ RefreshStatusLabels() {
 }
 
 CheckGameAutomation() {
-    global AutoCfg, IsGameModeActive, IsManualTestMode, PendingAction, PendingTriggerName, ActionDeadline
+    global AutoCfg, IsGameModeActive, IsManualTestMode, ActiveTriggerGame, PendingAction, PendingTriggerName, ActionDeadline
 
     DismissNvpiImportPopup()
 
@@ -677,6 +677,32 @@ CheckGameAutomation() {
         ActionDeadline := 0
         DetectExternalGsyncState()
         RefreshStatusLabels()
+        return
+    }
+
+    activeGame := ""
+    try {
+        for gameExe in AutoCfg["TriggerGames"] {
+            if (gameExe != "" && ProcessExist(gameExe)) {
+                activeGame := gameExe
+                break
+            }
+        }
+    }
+
+    if (activeGame != "") {
+        IsManualTestMode := false
+        if (PendingAction = "ON") {
+            PendingAction := ""
+            PendingTriggerName := ""
+            ActionDeadline := 0
+        }
+        if (!IsGameModeActive) {
+            EnterGameMode(false, activeGame)
+        } else if (ActiveTriggerGame != activeGame) {
+            ActiveTriggerGame := activeGame
+            RefreshStatusLabels()
+        }
         return
     }
 
@@ -699,22 +725,7 @@ CheckGameAutomation() {
         return
     }
 
-    activeGame := ""
-    try {
-        for gameExe in AutoCfg["TriggerGames"] {
-            if (gameExe != "" && ProcessExist(gameExe)) {
-                activeGame := gameExe
-                break
-            }
-        }
-    }
-
-    if (activeGame != "") {
-        IsManualTestMode := false
-        if (!IsGameModeActive) {
-            EnterGameMode(false, activeGame)
-        }
-    } else if (IsGameModeActive && !IsManualTestMode) {
+    if (IsGameModeActive && !IsManualTestMode) {
         delaySec := Max(0, Integer(AutoCfg.Has("ExitDelaySec") ? AutoCfg["ExitDelaySec"] : 0))
         if (delaySec <= 0) {
             ExitGameMode(false)
@@ -906,10 +917,32 @@ SuspendAppsForGame(gameExe, cfgOverride := 0) {
             continue
         }
 
-        ; Store executable path & working directory BEFORE terminating processes so ExitGameMode can reliably reopen it
+       launchArgs := ""
+        try {
+            wmi := ComObjGet("winmgmts:")
+            for proc in wmi.ExecQuery("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = '" StrReplace(cleanExe, "'", "\'") "'") {
+                if (seedPids.Has(Integer(proc.ProcessId)) && proc.CommandLine) {
+                    cmdLine := Trim(proc.CommandLine)
+                    if (SubStr(cmdLine, 1, 1) = '"') {
+                        endQuote := InStr(cmdLine, '"', , 2)
+                        if (endQuote > 0) {
+                            launchArgs := Trim(SubStr(cmdLine, endQuote + 1))
+                        }
+                    } else if (launchPath != "" && SubStr(cmdLine, 1, StrLen(launchPath)) = launchPath) {
+                        launchArgs := Trim(SubStr(cmdLine, StrLen(launchPath) + 1))
+                    } else if (wsPos := RegExMatch(cmdLine, "\s")) {
+                        launchArgs := Trim(SubStr(cmdLine, wsPos + 1))
+                    }
+                    break
+                }
+            }
+        }
+
+        ; Store executable path, arguments & working directory BEFORE terminating processes so ExitGameMode can reliably reopen it
         ClosedAppsMap[cleanExe] := {
             exe: cleanExe,
             path: launchPath,
+            args: launchArgs,
             workDir: launchDir
         }
 
@@ -973,9 +1006,10 @@ ResumeSuspendedApps() {
             continue
         }
         launched := false
-        if (info.path != "" && FileExist(info.path)) {
+       if (info.path != "" && FileExist(info.path)) {
+            cmd := '"' info.path '"' (info.HasOwnProp("args") && info.args != "" ? " " info.args : "")
             try {
-                Run('"' info.path '"', (info.workDir != "" && DirExist(info.workDir)) ? info.workDir : "")
+                Run(cmd, (info.workDir != "" && DirExist(info.workDir)) ? info.workDir : "")
                 launched := true
             }
         }
@@ -1083,9 +1117,10 @@ OpenProcessPicker(targetKey, customCallback := 0) {
         "LastKey", ""
     )
 
-    OnMessage(0x200, OnPickerMouseMove) ; WM_MOUSEMOVE
+   OnMessage(0x200, OnPickerMouseMove) ; WM_MOUSEMOVE
 
     closePicker := (*) => (
+        OnMessage(0x200, OnPickerMouseMove, 0),
         PickerTipState["Active"] := false,
         ToolTip(),
         Picker.Destroy()
@@ -1101,8 +1136,8 @@ OpenProcessPicker(targetKey, customCallback := 0) {
     BtnCancel.OnEvent("Click", closePicker)
     Picker.OnEvent("Escape", closePicker)
     Picker.OnEvent("Close", closePicker)
-    LvProcs.OnEvent("DoubleClick", (*) => (CommitPickerSelection(Picker, LvProcs, targetKey, customCallback, true), PickerTipState["Active"] := false, ToolTip()))
-    BtnAdd.OnEvent("Click", (*) => (CommitPickerSelection(Picker, LvProcs, targetKey, customCallback, false), PickerTipState["Active"] := false, ToolTip()))
+    LvProcs.OnEvent("DoubleClick", (*) => (OnMessage(0x200, OnPickerMouseMove, 0), CommitPickerSelection(Picker, LvProcs, targetKey, customCallback, true), PickerTipState["Active"] := false, ToolTip()))
+    BtnAdd.OnEvent("Click", (*) => (OnMessage(0x200, OnPickerMouseMove, 0), CommitPickerSelection(Picker, LvProcs, targetKey, customCallback, false), PickerTipState["Active"] := false, ToolTip()))
 
     Picker.Show("AutoSize Center Hide")
     GaLockDarkSearchBox(Picker, lblFilter, EdtSearch)

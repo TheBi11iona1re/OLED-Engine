@@ -348,16 +348,12 @@ ReadIniBool(sec, key, def) {
 
 LoadSettingsFromIni() {
     global IniPath, MAX_MONITORS
-    global Primary_Auto_Enabled, HDR_SDR_Mode_Enabled, Comp_Game_Auto_SDR
-    global Dim_Percent, HDR_Dim_Percent, Dim_Alpha, HDR_Dim_Alpha, Fade_Ms
-    global SDR_Desktop_Sec, SDR_Normal_Sec, SDR_Comp_Sec, SDR_Paused_Sec
-    global HDR_Desktop_Sec, HDR_Normal_Sec, HDR_Comp_Sec, HDR_Paused_Sec
+    global Primary_Auto_Enabled
     global UI_Dark_Mode, Debug_Log_Enabled, Debug_Log_Path
-    global OLED_Refresh_Reminder_Enabled, OLED_Refresh_Days, OLED_Refresh_Hours, OLED_Refresh_Mins
-    global Popup_Monitor, Alert_Style, Popup_Sound
+    global OLED_Refresh_Reminder_Enabled
     global Dim_Sound_Enabled, Wake_Sound_Enabled, Sound_Volume_Step
     global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms
-    global Start_With_Windows, Start_Minimized, Care_Taskbar_AutoHide
+    global Start_With_Windows, Start_Minimized
 
     LoadWakeModes()
     LoadGentleDims()
@@ -368,21 +364,6 @@ LoadSettingsFromIni() {
     }
 
     Primary_Auto_Enabled := ReadIniBool("Monitor1", "Auto", IsSet(Primary_Auto_Enabled) ? Primary_Auto_Enabled : true)
-    HDR_SDR_Mode_Enabled := ReadIniBool("Monitor1", "HdrSdrMode", IsSet(HDR_SDR_Mode_Enabled) ? HDR_SDR_Mode_Enabled : false)
-    Comp_Game_Auto_SDR   := ReadIniBool("Monitor1", "CompAutoSdr", IsSet(Comp_Game_Auto_SDR) ? Comp_Game_Auto_SDR : false)
-    Dim_Percent          := ReadIniInt("Monitor1", "DimPercent", IsSet(Dim_Percent) ? Dim_Percent : 73)
-    HDR_Dim_Percent      := ReadIniInt("Monitor1", "HdrDimPercent", IsSet(HDR_Dim_Percent) ? HDR_Dim_Percent : 73)
-    Dim_Alpha            := Round(Dim_Percent * 2.55)
-    HDR_Dim_Alpha        := Round(HDR_Dim_Percent * 2.55)
-    Fade_Ms              := ReadIniInt("Monitor1", "FadeMs", IsSet(Fade_Ms) ? Fade_Ms : 300)
-    SDR_Desktop_Sec      := ReadIniInt("Monitor1", "SdrDesk", IsSet(SDR_Desktop_Sec) ? SDR_Desktop_Sec : 15)
-    SDR_Normal_Sec       := ReadIniInt("Monitor1", "SdrNorm", IsSet(SDR_Normal_Sec) ? SDR_Normal_Sec : 5)
-    SDR_Comp_Sec         := ReadIniInt("Monitor1", "SdrComp", IsSet(SDR_Comp_Sec) ? SDR_Comp_Sec : 5)
-    SDR_Paused_Sec       := ReadIniInt("Monitor1", "SdrPause", IsSet(SDR_Paused_Sec) ? SDR_Paused_Sec : 10)
-    HDR_Desktop_Sec      := ReadIniInt("Monitor1", "HdrDesk", IsSet(HDR_Desktop_Sec) ? HDR_Desktop_Sec : 15)
-    HDR_Normal_Sec       := ReadIniInt("Monitor1", "HdrNorm", IsSet(HDR_Normal_Sec) ? HDR_Normal_Sec : 5)
-    HDR_Comp_Sec         := ReadIniInt("Monitor1", "HdrComp", IsSet(HDR_Comp_Sec) ? HDR_Comp_Sec : 5)
-    HDR_Paused_Sec       := ReadIniInt("Monitor1", "HdrPause", IsSet(HDR_Paused_Sec) ? HDR_Paused_Sec : 10)
 
     keys := ["Auto", "HdrSdrMode", "CompAutoSdr", "DimPercent", "HdrDimPercent", "FadeMs",
              "SdrDesk", "SdrNorm", "SdrComp", "SdrPause", "HdrDesk", "HdrNorm", "HdrComp", "HdrPause"]
@@ -402,58 +383,33 @@ LoadSettingsFromIni() {
     Debug_Log_Enabled             := ReadIniBool("General", "DebugLog", IsSet(Debug_Log_Enabled) ? Debug_Log_Enabled : false)
     Debug_Log_Path                := IniRead(IniPath, "General", "DebugLogPath", "")
     OLED_Refresh_Reminder_Enabled := ReadIniBool("General", "RefreshReminder", IsSet(OLED_Refresh_Reminder_Enabled) ? OLED_Refresh_Reminder_Enabled : true)
-    OLED_Refresh_Days             := ReadIniInt("General", "RefreshDays", IsSet(OLED_Refresh_Days) ? OLED_Refresh_Days : 0)
-    OLED_Refresh_Hours            := ReadIniInt("General", "RefreshHours", IsSet(OLED_Refresh_Hours) ? OLED_Refresh_Hours : 4)
-    OLED_Refresh_Mins             := ReadIniInt("General", "RefreshMins", IsSet(OLED_Refresh_Mins) ? OLED_Refresh_Mins : 0)
-    Popup_Monitor                 := ReadIniInt("General", "PopupMonitor", IsSet(Popup_Monitor) ? Popup_Monitor : 1)
-    Alert_Style                   := IniRead(IniPath, "General", "AlertStyle", IsSet(Alert_Style) ? Alert_Style : "Toast")
-    Popup_Sound                   := IniRead(IniPath, "General", "PopupSound", IsSet(Popup_Sound) ? Popup_Sound : "Default")
     Dim_Sound_Enabled             := ReadIniBool("General", "DimSound", IsSet(Dim_Sound_Enabled) ? Dim_Sound_Enabled : false)
     Wake_Sound_Enabled            := ReadIniBool("General", "WakeSound", IsSet(Wake_Sound_Enabled) ? Wake_Sound_Enabled : false)
     Sound_Volume_Step             := ReadIniInt("General", "SoundVol", IsSet(Sound_Volume_Step) ? Sound_Volume_Step : 50)
     Desktop_Hide_Enabled          := ReadIniBool("General", "DeskHide", IsSet(Desktop_Hide_Enabled) ? Desktop_Hide_Enabled : false)
-    try SetCursorHideEnabled(CursorHideChkCtrl.Value)
     LoadCursorHideSetting()
     Desktop_Idle_Sec              := ReadIniInt("General", "DeskIdle", IsSet(Desktop_Idle_Sec) ? Desktop_Idle_Sec : 15)
     Icon_Fade_Ms                  := ReadIniInt("General", "IconFade", IsSet(Icon_Fade_Ms) ? Icon_Fade_Ms : 300)
     Start_With_Windows            := ReadIniBool("General", "StartWin", IsSet(Start_With_Windows) ? Start_With_Windows : false)
     Start_Minimized               := ReadIniBool("General", "StartMin", IsSet(Start_Minimized) ? Start_Minimized : false)
-    Care_Taskbar_AutoHide         := ReadIniBool("General", "CareTaskbar", IsSet(Care_Taskbar_AutoHide) ? Care_Taskbar_AutoHide : false)
     LoadAppSettingsFromIni()
 }
 
 SaveSettingsToIni() {
     global IniPath, ConfigDir, MAX_MONITORS
-    global Primary_Auto_Enabled, HDR_SDR_Mode_Enabled, Comp_Game_Auto_SDR
-    global Dim_Percent, HDR_Dim_Percent, Fade_Ms
-    global SDR_Desktop_Sec, SDR_Normal_Sec, SDR_Comp_Sec, SDR_Paused_Sec
-    global HDR_Desktop_Sec, HDR_Normal_Sec, HDR_Comp_Sec, HDR_Paused_Sec
+    global Primary_Auto_Enabled
     global UI_Dark_Mode, Debug_Log_Enabled, Debug_Log_Path
-    global OLED_Refresh_Reminder_Enabled, OLED_Refresh_Days, OLED_Refresh_Hours, OLED_Refresh_Mins
-    global Popup_Monitor, Alert_Style, Popup_Sound
+    global OLED_Refresh_Reminder_Enabled
     global Dim_Sound_Enabled, Wake_Sound_Enabled, Sound_Volume_Step
-    global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms
-    global Start_With_Windows, Start_Minimized, Care_Taskbar_AutoHide
+    global Desktop_Hide_Enabled, Cursor_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms
+    global Start_With_Windows, Start_Minimized
 
     DirCreate(ConfigDir)
-   
+
     SaveWakeModes()
     SaveGentleDims()
 
     IniWrite((IsSet(Primary_Auto_Enabled) && Primary_Auto_Enabled) ? 1 : 0, IniPath, "Monitor1", "Auto")
-    IniWrite((IsSet(HDR_SDR_Mode_Enabled) && HDR_SDR_Mode_Enabled) ? 1 : 0, IniPath, "Monitor1", "HdrSdrMode")
-    IniWrite((IsSet(Comp_Game_Auto_SDR) && Comp_Game_Auto_SDR) ? 1 : 0,     IniPath, "Monitor1", "CompAutoSdr")
-    IniWrite(IsSet(Dim_Percent) ? Dim_Percent : 73,                         IniPath, "Monitor1", "DimPercent")
-    IniWrite(IsSet(HDR_Dim_Percent) ? HDR_Dim_Percent : 73,                 IniPath, "Monitor1", "HdrDimPercent")
-    IniWrite(IsSet(Fade_Ms) ? Fade_Ms : 300,                                IniPath, "Monitor1", "FadeMs")
-    IniWrite(IsSet(SDR_Desktop_Sec) ? SDR_Desktop_Sec : 15,                 IniPath, "Monitor1", "SdrDesk")
-    IniWrite(IsSet(SDR_Normal_Sec) ? SDR_Normal_Sec : 5,                    IniPath, "Monitor1", "SdrNorm")
-    IniWrite(IsSet(SDR_Comp_Sec) ? SDR_Comp_Sec : 5,                        IniPath, "Monitor1", "SdrComp")
-    IniWrite(IsSet(SDR_Paused_Sec) ? SDR_Paused_Sec : 10,                   IniPath, "Monitor1", "SdrPause")
-    IniWrite(IsSet(HDR_Desktop_Sec) ? HDR_Desktop_Sec : 15,                 IniPath, "Monitor1", "HdrDesk")
-    IniWrite(IsSet(HDR_Normal_Sec) ? HDR_Normal_Sec : 5,                    IniPath, "Monitor1", "HdrNorm")
-    IniWrite(IsSet(HDR_Comp_Sec) ? HDR_Comp_Sec : 5,                        IniPath, "Monitor1", "HdrComp")
-    IniWrite(IsSet(HDR_Paused_Sec) ? HDR_Paused_Sec : 10,                   IniPath, "Monitor1", "HdrPause")
 
     keys := ["Auto", "HdrSdrMode", "CompAutoSdr", "DimPercent", "HdrDimPercent", "FadeMs",
              "SdrDesk", "SdrNorm", "SdrComp", "SdrPause", "HdrDesk", "HdrNorm", "HdrComp", "HdrPause"]
@@ -473,22 +429,15 @@ SaveSettingsToIni() {
     IniWrite((IsSet(Debug_Log_Enabled) && Debug_Log_Enabled) ? 1 : 0,                         IniPath, "General", "DebugLog")
     IniWrite(IsSet(Debug_Log_Path) ? Debug_Log_Path : "",                                     IniPath, "General", "DebugLogPath")
     IniWrite((IsSet(OLED_Refresh_Reminder_Enabled) && OLED_Refresh_Reminder_Enabled) ? 1 : 0, IniPath, "General", "RefreshReminder")
-    IniWrite(IsSet(OLED_Refresh_Days) ? OLED_Refresh_Days : 0,                                IniPath, "General", "RefreshDays")
-    IniWrite(IsSet(OLED_Refresh_Hours) ? OLED_Refresh_Hours : 4,                              IniPath, "General", "RefreshHours")
-    IniWrite(IsSet(OLED_Refresh_Mins) ? OLED_Refresh_Mins : 0,                                IniPath, "General", "RefreshMins")
-    IniWrite(IsSet(Popup_Monitor) ? Popup_Monitor : 1,                                        IniPath, "General", "PopupMonitor")
-    IniWrite(IsSet(Alert_Style) ? Alert_Style : "Toast",                                      IniPath, "General", "AlertStyle")
-    IniWrite(IsSet(Popup_Sound) ? Popup_Sound : "Default",                                    IniPath, "General", "PopupSound")
     IniWrite((IsSet(Dim_Sound_Enabled) && Dim_Sound_Enabled) ? 1 : 0,                         IniPath, "General", "DimSound")
     IniWrite((IsSet(Wake_Sound_Enabled) && Wake_Sound_Enabled) ? 1 : 0,                       IniPath, "General", "WakeSound")
     IniWrite(IsSet(Sound_Volume_Step) ? Sound_Volume_Step : 50,                               IniPath, "General", "SoundVol")
     IniWrite((IsSet(Desktop_Hide_Enabled) && Desktop_Hide_Enabled) ? 1 : 0,                   IniPath, "General", "DeskHide")
-    IniWrite((IsSet(Cursor_Hide_Enabled) && Cursor_Hide_Enabled) ? 1 : 0, IniPath, "General", "CursorHide")
+    IniWrite((IsSet(Cursor_Hide_Enabled) && Cursor_Hide_Enabled) ? 1 : 0,                     IniPath, "General", "CursorHide")
     IniWrite(IsSet(Desktop_Idle_Sec) ? Desktop_Idle_Sec : 15,                                 IniPath, "General", "DeskIdle")
     IniWrite(IsSet(Icon_Fade_Ms) ? Icon_Fade_Ms : 300,                                        IniPath, "General", "IconFade")
     IniWrite((IsSet(Start_With_Windows) && Start_With_Windows) ? 1 : 0,                       IniPath, "General", "StartWin")
     IniWrite((IsSet(Start_Minimized) && Start_Minimized) ? 1 : 0,                             IniPath, "General", "StartMin")
-    IniWrite((IsSet(Care_Taskbar_AutoHide) && Care_Taskbar_AutoHide) ? 1 : 0,                 IniPath, "General", "CareTaskbar")
     SaveAppSettingsToIni()
 }
 
@@ -507,8 +456,6 @@ LoadAppSettingsFromIni() {
     global OLED_Refresh_Reminder_Days, OLED_Refresh_Reminder_Hours, OLED_Refresh_Reminder_Minutes
     global OLED_Refresh_Popup_Monitor, OLED_Refresh_Alert_Style, OLED_Refresh_Popup_Sound
     global Dim_Sound_Name, Wake_Sound_Name, UI_Custom_Color, UI_Accent_Mode, UI_Accent_Color, UI_Backdrop
-    UI_Accent_Mode              := IniRead(IniPath, "App", "AccentMode", UI_Accent_Mode)
-    UI_Accent_Color             := IniRead(IniPath, "App", "AccentColor", UI_Accent_Color)
     global Comp_Games_List, Excluded_Processes_List, Media_Players_List, Browsers_List, Tray_Menu_Config
     global Mon1_Hotkey, Mon2_Hotkey, Mon3_Hotkey, Mon4_Hotkey, Mon5_Hotkey
     global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey
@@ -541,6 +488,8 @@ LoadAppSettingsFromIni() {
     Dim_Sound_Name              := IniRead(IniPath, "App", "DimSoundName", Dim_Sound_Name)
     Wake_Sound_Name             := IniRead(IniPath, "App", "WakeSoundName", Wake_Sound_Name)
     UI_Custom_Color             := IniRead(IniPath, "App", "CustomColor", UI_Custom_Color)
+    UI_Accent_Mode              := IniRead(IniPath, "App", "AccentMode", UI_Accent_Mode)
+    UI_Accent_Color             := IniRead(IniPath, "App", "AccentColor", UI_Accent_Color)
     UI_Backdrop                 := IniRead(IniPath, "App", "Backdrop", UI_Backdrop)
 
     Comp_Games_List             := IniRead(IniPath, "App", "CompGamesList", Comp_Games_List)
@@ -567,9 +516,7 @@ SaveAppSettingsToIni() {
     global Primary_HDR_Desktop_Sec, Primary_HDR_Normal_Sec, Primary_HDR_Comp_Sec, Primary_HDR_Paused_Sec
     global OLED_Refresh_Reminder_Days, OLED_Refresh_Reminder_Hours, OLED_Refresh_Reminder_Minutes
     global OLED_Refresh_Popup_Monitor, OLED_Refresh_Alert_Style, OLED_Refresh_Popup_Sound
-    global Dim_Sound_Name, Wake_Sound_Name, UI_Custom_Color, UI_Accent_Mode, UI_Backdrop
-    IniWrite(UI_Accent_Mode,   IniPath, "App", "AccentMode")
-    IniWrite(UI_Accent_Color,  IniPath, "App", "AccentColor")
+    global Dim_Sound_Name, Wake_Sound_Name, UI_Custom_Color, UI_Accent_Mode, UI_Accent_Color, UI_Backdrop
     global Comp_Games_List, Excluded_Processes_List, Media_Players_List, Browsers_List, Tray_Menu_Config
     global Mon1_Hotkey, Mon2_Hotkey, Mon3_Hotkey, Mon4_Hotkey, Mon5_Hotkey
     global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey
@@ -598,6 +545,8 @@ SaveAppSettingsToIni() {
     IniWrite(Dim_Sound_Name,   IniPath, "App", "DimSoundName")
     IniWrite(Wake_Sound_Name,  IniPath, "App", "WakeSoundName")
     IniWrite(UI_Custom_Color,  IniPath, "App", "CustomColor")
+    IniWrite(UI_Accent_Mode,   IniPath, "App", "AccentMode")
+    IniWrite(UI_Accent_Color,  IniPath, "App", "AccentColor")
     IniWrite(UI_Backdrop,      IniPath, "App", "Backdrop")
 
     IniWrite(Comp_Games_List,         IniPath, "App", "CompGamesList")
@@ -639,10 +588,11 @@ SaveSettingsToScript() {
     DebugLogEvent("Save 1/5: ini written", "DEBUG")
     if (A_IsCompiled)
         return
-    global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized
+    global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized, Cursor_Hide_Enabled
     global Comp_Games_List, Excluded_Processes_List, Tray_Menu_Config
     global Media_Players_List, Browsers_List
     global Mon1_Hotkey, Mon2_Hotkey, Mon3_Hotkey, Mon4_Hotkey, Mon5_Hotkey
+    global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey
 
     try {
         code := FileRead(A_ScriptFullPath, "UTF-8")
@@ -752,6 +702,9 @@ SaveSettingsToScript() {
         SetScriptVar(&code, "Mon3_Hotkey",                   Mon3_Hotkey, true)
         SetScriptVar(&code, "Mon4_Hotkey",                   Mon4_Hotkey, true)
         SetScriptVar(&code, "Mon5_Hotkey",                   Mon5_Hotkey, true)
+        SetScriptVar(&code, "Util_CursorRestore_Hotkey",     Util_CursorRestore_Hotkey, true)
+        SetScriptVar(&code, "Util_Diagnostics_Hotkey",       Util_Diagnostics_Hotkey, true)
+        SetScriptVar(&code, "Util_DevReload_Hotkey",         Util_DevReload_Hotkey, true)
 
                 ; Safe save: write a temp copy, check it, then swap it in
         DebugLogEvent("Save 3/5: values replaced in memory", "DEBUG")

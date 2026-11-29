@@ -82,15 +82,35 @@ BuildSoftTones(notes, volume := 0.30) {
     return buf
 }
 
-; Scales PCM sample amplitude in a copy of a WAV buffer by gain (0.0..1.0) without mutating the cached source
+; Scales 16-bit PCM sample amplitude in a copy of a WAV buffer by gain (0.0..1.0) without mutating the cached source
 ScaleWavBufferGain(srcBuf, gain) {
     gain := Max(0.0, Min(1.0, gain))
     out := Buffer(srcBuf.Size, 0)
     DllCall("RtlMoveMemory", "Ptr", out.Ptr, "Ptr", srcBuf.Ptr, "UPtr", srcBuf.Size)
-    if (srcBuf.Size > 44) {
-        sampleCount := (srcBuf.Size - 44) // 2
+    if (out.Size < 44 || NumGet(out, 0, "UInt") != 0x46464952 || NumGet(out, 8, "UInt") != 0x45564157) {
+        return out
+    }
+    audioFormat := 0
+    bitsPerSample := 0
+    dataOff := 0
+    dataBytes := 0
+    pos := 12
+    while (pos + 8 <= out.Size) {
+        chunkId := NumGet(out, pos, "UInt")
+        chunkSize := NumGet(out, pos + 4, "UInt")
+        if (chunkId = 0x20746D66 && pos + 24 <= out.Size) {
+            audioFormat := NumGet(out, pos + 8, "UShort")
+            bitsPerSample := NumGet(out, pos + 22, "UShort")
+        } else if (chunkId = 0x61746164) {
+            dataOff := pos + 8
+            dataBytes := Min(chunkSize, out.Size - dataOff)
+        }
+        pos += 8 + chunkSize + (chunkSize & 1)
+    }
+    if (audioFormat = 1 && bitsPerSample = 16 && dataOff > 0 && dataBytes >= 2) {
+        sampleCount := dataBytes // 2
         Loop sampleCount {
-            off := 44 + (A_Index - 1) * 2
+            off := dataOff + (A_Index - 1) * 2
             sample := NumGet(out, off, "Short")
             scaled := Round(Max(-32768, Min(32767, sample * gain)))
             NumPut("Short", scaled, out, off)
@@ -111,29 +131,30 @@ PlaySoundByName(name) {
     }
     gain := GetSoundGainFactor()
 
-    switch name {
-        case "Windows Default":
-            DllCall("MessageBeep", "UInt", 0)
-            return
-        case "Windows Notify":
-            wav := A_WinDir "\Media\Windows Notify System Generic.wav"
-            if FileExist(wav) {
-                SoundPlay(wav)
-            } else {
-                DllCall("MessageBeep", "UInt", 0x40)
-            }
-            return
-        case "Windows Ding":
-            wav := A_WinDir "\Media\Windows Ding.wav"
-            if FileExist(wav) {
-                SoundPlay(wav)
-            } else {
-                DllCall("MessageBeep", "UInt", 0x30)
-            }
-            return
+    if (name = "Windows Default") {
+        DllCall("MessageBeep", "UInt", 0)
+        return
     }
     if !cache.Has(name) {
         switch name {
+            case "Windows Notify":
+                wav := A_WinDir "\Media\Windows Notify System Generic.wav"
+                if FileExist(wav) {
+                    try cache[name] := FileRead(wav, "RAW")
+                }
+                if !cache.Has(name) {
+                    DllCall("MessageBeep", "UInt", 0x40)
+                    return
+                }
+            case "Windows Ding":
+                wav := A_WinDir "\Media\Windows Ding.wav"
+                if FileExist(wav) {
+                    try cache[name] := FileRead(wav, "RAW")
+                }
+                if !cache.Has(name) {
+                    DllCall("MessageBeep", "UInt", 0x30)
+                    return
+                }
             case "Soft Chime":
                 cache[name] := BuildSoftTones([[880, 0, 0.7], [1318.5, 0.14, 0.9]])
             case "Gentle Bell":
@@ -152,7 +173,6 @@ PlaySoundByName(name) {
     ; SND_MEMORY | SND_ASYNC | SND_NODEFAULT - keep lastScaledBuf alive while playing asynchronously
     DllCall("winmm\PlaySoundW", "Ptr", lastScaledBuf, "Ptr", 0, "UInt", 0x7)
 }
-
 NotifyDimEvent() {
     global Dim_Sound_Enabled, Dim_Sound_Name
     static lastTick := 0

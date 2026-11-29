@@ -18,7 +18,7 @@
 ; ==============================================================================
 
 IsExcludedProcessRunning() {
-    global cachedExcludedRunning, lastExcludedCheckTick, Excluded_Processes
+    global cachedExcludedRunning, lastExcludedCheckTick, Excluded_Processes, LiveStatusFast
     if PresetNeverDimActive() {
         return true
     }
@@ -26,7 +26,7 @@ IsExcludedProcessRunning() {
         return false
     }
 
-    if (A_TickCount - lastExcludedCheckTick < 1000) {
+    if (A_TickCount - lastExcludedCheckTick < (LiveStatusFast ? 500 : 1000)) {    ; [live-fast] shorter while the Live Status is on screen
         return cachedExcludedRunning
     }
     if IsScriptWindowDrag() {    ; [smooth-2] keep the last answer while the Settings window is being dragged
@@ -156,6 +156,96 @@ CtxPriority(ctx) {
     }
 }
 
+; [browser-owner-fix] Windows reports play / pause per BROWSER PROGRAM (brave.exe), never per window. Every window of that browser
+; used to inherit the state: a video playing or paused on Monitor 1 made a maximized Brave window on Monitor 2 "playing" /
+; "paused" as well (and its 30-minute "seen" memory was polluted the same way). Now only the window that can really be the
+; one with the video owns the state: a fullscreen window, or one whose tab title is a known video site; with neither,
+; the top-most window of that browser. Every other window of the browser is treated as a normal desktop window.
+IsBrowserMediaOwner(snap, isFs) {
+    return GetBrowserOwnerInfo(snap.exe).owners.Has(snap.hwnd)
+}
+
+; [minimized-owner-fix] True when the video of this browser is most likely in a MINIMIZED window (nothing visible owns it).
+; Then no visible window of that browser may be given the playing / paused state, on any monitor.
+BrowserHiddenOwnerActive(exe) {
+    return GetBrowserOwnerInfo(exe).hidden
+}
+
+; Which windows of this browser can own its media state (cached 500 ms). Returns { tick, owners: Map(hwnd -> true), hidden }.
+; Owners are visible windows only. "hidden" is true when a media session exists but its window is minimized: either a minimized
+; window with a known video-site tab, or the window that owned the state before and is minimized now (remembered 30 min).
+; Minimized windows are not on any monitor, so they are never a context of their own and never fall back to another window.
+GetBrowserOwnerInfo(exe) {
+    static cache := Map(), lastOwner := Map()
+    exeLow := StrLower(exe)
+    now := A_TickCount
+    if (cache.Has(exeLow) && (now - cache[exeLow].tick) <= 500) {
+        return cache[exeLow]
+    }
+    owners := Map()
+    topHwnd := 0
+    hasExplicit := false
+    minimizedVideoTab := false
+    for hwnd in WinGetList("ahk_exe " exe) {
+        try {
+            if !DllCall("IsWindowVisible", "Ptr", hwnd, "Int") {
+                continue
+            }
+            if (WinGetMinMax("ahk_id " hwnd) = -1) {
+                if IsKnownVideoTabTitle(WinGetTitle("ahk_id " hwnd)) {
+                    minimizedVideoTab := true
+                }
+                continue
+            }
+            cloaked := 0
+            DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4)
+            if cloaked {
+                continue
+            }
+            WinGetPos(, , &ww, &wh, "ahk_id " hwnd)
+            if (ww < 200 || wh < 150) {
+                continue
+            }
+            mi := GetWindowMonitorIndex(hwnd)
+            if (mi <= 0) {
+                continue
+            }
+            if !topHwnd {
+                topHwnd := hwnd
+            }
+            if (IsWindowFullscreenOnMonitor(hwnd, mi) || IsKnownVideoTabTitle(WinGetTitle("ahk_id " hwnd))) {
+                owners[hwnd] := true
+                hasExplicit := true
+            }
+        }
+    }
+    hidden := false
+    if (QueryGsmtcPlaybackState(exe) != 0) {    ; a media session exists (playing / paused / stopped)
+        if minimizedVideoTab {
+            hidden := true
+        } else if (!hasExplicit && lastOwner.Has(exeLow)) {
+            lo := lastOwner[exeLow]
+            try {
+                if ((now - lo.tick) < 1800000 && WinExist("ahk_id " lo.hwnd) && WinGetMinMax("ahk_id " lo.hwnd) = -1) {
+                    hidden := true
+                }
+            }
+        }
+    }
+    if (!hidden && !hasExplicit && topHwnd) {
+        owners[topHwnd] := true
+    }
+    if (!hidden) {
+        for h, _ in owners {
+            lastOwner[exeLow] := { hwnd: h, tick: now }
+            break
+        }
+    }
+    info := { tick: now, owners: owners, hidden: hidden }
+    cache[exeLow] := info
+    return info
+}
+
 ; Browser video on this monitor. Returns "movie_playing", "movie_paused" or "" (not a video situation).
 ; A paused fullscreen video used to fall through to "Standard game" because browsers drop / stop reporting their
 ; media session after a pause. Now: paused (5) or stopped (3) counts, and a session that vanishes after having
@@ -182,6 +272,11 @@ ClassifyBrowserContext(snap, monIdx, isFs, isMax) {
     }
 
     if !full {
+        ; [browser-owner-fix] a paused windowed video (known video-site tab) now counts as paused too
+        if ((pb = 5 || pb = 3) && IsKnownVideoTabTitle(snap.title)) {
+            lastMediaSeen[key] := now
+            return "movie_paused"
+        }
         return ""
     }
 
@@ -235,13 +330,16 @@ ClassifyWindowContext(snap, monIdx) {
     isFs  := IsWindowFullscreenOnMonitor(snap.hwnd, monIdx)
     isMax := IsWindowMaximizedOnMonitor(snap.hwnd, monIdx)
 
-    if isBrowser {
+   if isBrowser {
+        if !IsBrowserMediaOwner(snap, isFs) {
+            return "desktop"    ; [browser-owner-fix] not the window with the video
+        }
         r := ClassifyBrowserContext(snap, monIdx, isFs, isMax)
         if (r != "") {
             return r
         }
         ; Windowed video: the browser has no fullscreen / maximized video, but while one plays it keeps the display on
-        if IsDisplayRequestedByApp() {
+        if (IsDisplayRequestedByApp() && !IsWindowCoveredOnMonitor(snap.hwnd, monIdx)) {
             return "movie_playing"
         }
     }
@@ -474,8 +572,9 @@ IsWindowDragActive() {
 }
 
 GetMoviePlayingMonitorsCached() {
+    global LiveStatusFast
     static cachedMons := Map(), lastScanTick := 0
-    if (A_TickCount - lastScanTick < 1500) {    ; [smooth-1] was 700 ms
+    if (A_TickCount - lastScanTick < (LiveStatusFast ? 500 : 1500)) {    ; [live-fast] shorter while the Live Status is on screen;    ; [smooth-1] was 700 ms
         return cachedMons
     }
     if IsWindowDragActive() {    ; [smooth-1] never run the all-windows scan (COM / media-session calls) mid-drag; reuse the last result
@@ -520,10 +619,11 @@ IsMediaActivelyPlayingRaw(hwnd, pid, exeName, cachedTitle := "") {
 }
 
 QueryGsmtcPlaybackState(targetExe) {
+    global LiveStatusFast
     static cache := Map()
     key := StrLower(targetExe)
     now := A_TickCount
-    if (cache.Has(key) && (now - cache[key].tick) < 700) {
+    if (cache.Has(key) && (now - cache[key].tick) < (LiveStatusFast ? 300 : 700)) {    ; [live-fast]
         return cache[key].state
     }
     st := QueryGsmtcPlaybackStateRaw(targetExe)
@@ -608,8 +708,8 @@ QueryGsmtcPlaybackStateRaw(targetExe) {
 
                     isMatch := (appIdStr != "") && (
                         InStr(appIdStr, targetLow)
-                        || InStr(appIdStr, targetBase)
-                        || (targetBase = "msedge" && InStr(appIdStr, "edge"))
+                        || (targetBase != "" && RegExMatch(appIdStr, "(^|[^a-z0-9])\Q" targetBase "\E([^a-z0-9]|$)"))
+                        || (targetBase = "msedge" && RegExMatch(appIdStr, "(^|[^a-z0-9])edge([^a-z0-9]|$)"))
                         || (targetBase = "stremio" && InStr(appIdStr, "stremio"))
                     )
 
@@ -649,7 +749,6 @@ QueryGsmtcPlaybackStateRaw(targetExe) {
     }
     return foundState
 }
-
 IsSilentMediaPlayerActive(hwnd, exeName, title) {
     exeLow := StrLower(exeName)
     ; MPC-HC / MPC-BE: shows "Playing" in status bar or active media filename in title
@@ -870,13 +969,9 @@ GetWindowMonitorIndex(hwnd) {
 }
 
 IsKnownVideoTabTitle(title) {
-    static keywords := ["YouTube", "Twitch", "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Plex", "Jellyfin", "Emby", "Vimeo", "Kick", "Bilibili", "Dailymotion", "Hulu", "Max"]
-    for kw in keywords {
-        if InStr(title, kw) {
-            return true
-        }
-    }
-    return false
+    ; Whole words only: "Plex" must not match "Complex", "Max" must not match "Maximum", "Kick" must not match "Kickstarter"
+    static pat := "i)(?<![a-z0-9])(YouTube|Twitch|Netflix|Prime Video|Disney\+|Crunchyroll|Plex|Jellyfin|Emby|Vimeo|Kick|Bilibili|Dailymotion|Hulu|Max)(?![a-z0-9])"
+    return RegExMatch(title, pat) > 0
 }
 
 IsWindowCoveredOnMonitor(targetHwnd, monIdx) {
@@ -896,7 +991,13 @@ IsWindowCoveredOnMonitor(targetHwnd, monIdx) {
 
     tRight  := tX + tW
     tBottom := tY + tH
+    tArea   := tW * tH
+    ownPid  := DllCall("GetCurrentProcessId", "UInt")
 
+    ; [covered-fix] A MAXIMIZED window's rectangle reaches ~8 px under the taskbar, so the (always on top) taskbar counted as
+    ; "a window covering the video" and every maximized video came out as "desktop" (fullscreen only worked because the
+    ; taskbar is hidden then). Now the taskbar / desktop, this script's own windows and tool windows never count, and a window
+    ; only covers the video when it hides at least half of it.
     hCur := DllCall("GetTopWindow", "Ptr", 0, "Ptr")
     while (hCur && hCur != targetHwnd) {
         if (hCur != A_ScriptHwnd && DllCall("IsWindowVisible", "Ptr", hCur, "Int")) {
@@ -904,23 +1005,29 @@ IsWindowCoveredOnMonitor(targetHwnd, monIdx) {
             DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hCur, "UInt", 14, "Int*", &cloaked, "UInt", 4)
             if (cloaked = 0 && WinGetMinMax("ahk_id " hCur) != -1) {
                 exStyle := DllCall("GetWindowLongPtr", "Ptr", hCur, "Int", -20, "Ptr")
-                if !(exStyle & 0x20) {
-                    oX := 0, oY := 0, oW := 0, oH := 0
-                    try {
-                        WinGetPos(&oX, &oY, &oW, &oH, "ahk_id " hCur)
-                    } catch {
-                        oW := 0
-                        oH := 0
-                    }
-                    if (oW > 0 && oH > 0) {
-                        oRight  := oX + oW
-                        oBottom := oY + oH
-                        ovLeft   := Max(tX, oX)
-                        ovTop    := Max(tY, oY)
-                        ovRight  := Min(tRight, oRight)
-                        ovBottom := Min(tBottom, oBottom)
-                        if (ovRight > ovLeft && ovBottom > ovTop && GetWindowMonitorIndex(hCur) = monIdx) {
-                            return true
+                if !(exStyle & 0x20) && !(exStyle & 0x80) {
+                    cCls := ""
+                    try cCls := WinGetClass("ahk_id " hCur)
+                    cPid := 0
+                    DllCall("GetWindowThreadProcessId", "Ptr", hCur, "UInt*", &cPid, "UInt")
+                    if (cPid != ownPid && !IsShellWindowClass(cCls)) {
+                        oX := 0, oY := 0, oW := 0, oH := 0
+                        try {
+                            WinGetPos(&oX, &oY, &oW, &oH, "ahk_id " hCur)
+                        } catch {
+                            oW := 0
+                            oH := 0
+                        }
+                        if (oW > 0 && oH > 0) {
+                            oRight  := oX + oW
+                            oBottom := oY + oH
+                            ovLeft   := Max(tX, oX)
+                            ovTop    := Max(tY, oY)
+                            ovRight  := Min(tRight, oRight)
+                            ovBottom := Min(tBottom, oBottom)
+                            if (ovRight > ovLeft && ovBottom > ovTop && ((ovRight - ovLeft) * (ovBottom - ovTop)) * 2 >= tArea) {
+                                return true
+                            }
                         }
                     }
                 }
@@ -1076,25 +1183,32 @@ GetMoviePlayingMonitors() {
             continue
         }
 
-        for w in winList {
-            if (w.monIdx > 0 && WinExist("ahk_id " w.hwnd)) {
-                try {
-                    isMaxOrFs := (WinGetMinMax("ahk_id " w.hwnd) = 1 || IsWindowFullscreenOnMonitor(w.hwnd, w.monIdx))
-                    if isMaxOrFs {
-                        wPid := 0
-                        try wPid := WinGetPID("ahk_id " w.hwnd)
-                        if (pb = 4 || (pb != 5 && pb != 3 && wPid > 0 && HasActiveAudioSession(wPid, w.exe))) {
-                            activeMons[w.monIdx] := true
+        ; "Playing" is only known per BROWSER PROGRAM (all of its windows together), never per window. Marking every maximized
+        ; window of that browser made an unrelated page on another monitor count as a movie, so that monitor never dimmed.
+        ; Now only a window that can really be the one playing is marked: a fullscreen window, or one whose tab title is a
+        ; known video site; with neither, only the top-most browser window (and only if nothing covers it).
+        playing := (pb = 4)
+        if (!playing && pb != 5 && pb != 3) {
+            ; No media-session answer: fall back to "this browser has audible audio", checked on its maximized / fullscreen windows
+            for w in winList {
+                if (w.monIdx > 0 && WinExist("ahk_id " w.hwnd)) {
+                    try {
+                        if (WinGetMinMax("ahk_id " w.hwnd) = 1 || w.fsMon > 0) {
+                            wPid := 0
+                            try wPid := WinGetPID("ahk_id " w.hwnd)
+                            if (wPid > 0 && HasActiveAudioSession(wPid, w.exe)) {
+                                playing := true
+                                break
+                            }
                         }
                     }
                 }
             }
         }
-
-        if (pb = 4) {
+        if playing {
             matchedVideoTab := false
             for w in winList {
-                if (w.monIdx > 0 && IsKnownVideoTabTitle(w.title) && WinExist("ahk_id " w.hwnd)) {
+                if (w.monIdx > 0 && (w.fsMon > 0 || IsKnownVideoTabTitle(w.title)) && WinExist("ahk_id " w.hwnd)) {
                     try {
                         isMaxOrFs := (WinGetMinMax("ahk_id " w.hwnd) = 1 || IsWindowFullscreenOnMonitor(w.hwnd, w.monIdx))
                         if (!isMaxOrFs || !IsWindowCoveredOnMonitor(w.hwnd, w.monIdx)) {
@@ -1105,7 +1219,7 @@ GetMoviePlayingMonitors() {
                 }
             }
             w1 := winList[1]
-            if (!matchedVideoTab && w1.monIdx > 0 && WinExist("ahk_id " w1.hwnd)) {
+            if (!matchedVideoTab && !BrowserHiddenOwnerActive(repExe) && w1.monIdx > 0 && WinExist("ahk_id " w1.hwnd)) {    ; [minimized-owner-fix]
                 try {
                     isMaxOrFs1 := (WinGetMinMax("ahk_id " w1.hwnd) = 1 || IsWindowFullscreenOnMonitor(w1.hwnd, w1.monIdx))
                     if (!isMaxOrFs1 || !IsWindowCoveredOnMonitor(w1.hwnd, w1.monIdx)) {

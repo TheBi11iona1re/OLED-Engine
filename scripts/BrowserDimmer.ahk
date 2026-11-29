@@ -298,7 +298,9 @@ BrowserHasToolbarPopup(hwnd, e) {
     global BrowserOverlays
     rc := Buffer(16, 0)
     cls := Buffer(128, 0)
-    maxPopupTop := e.y + e.h + 80
+    dpi := DllCall("GetDpiForWindow", "Ptr", hwnd, "UInt")
+    scale := (dpi ? dpi : 96) / 96
+    maxPopupTop := e.y + e.h + Round(120 * scale)
     for pop in WinGetList() {
         if (pop = hwnd) {
             continue
@@ -465,8 +467,12 @@ BrowserChromeTick() {
             videoMons := GetMoviePlayingMonitorsCached()
         }
     }
-    dragging := IsWindowDragActive()    ; [smooth-1]
-    Critical "On"
+   dragging := IsWindowDragActive()    ; [smooth-1]
+    static inTick := false
+    if inTick {
+        return
+    }
+    inTick := true
     oldCtx := 0
     try {
         if (!dragging && now - BrowserScanTick >= 500) {
@@ -575,10 +581,10 @@ BrowserChromeTick() {
                 BrowserChromePlace(e)
             }
         }
-    } finally {
+   } finally {
         if oldCtx {
             DllCall("SetThreadDpiAwarenessContext", "Ptr", oldCtx, "Ptr")
         }
-        Critical "Off"
+        inTick := false
     }
 }
