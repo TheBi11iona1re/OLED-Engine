@@ -1,4 +1,3 @@
-![OLED Engine](assets/github_cover.png)
 
 # OLED Engine
 
