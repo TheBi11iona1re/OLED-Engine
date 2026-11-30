@@ -33,9 +33,13 @@ Set the paths on the Automation tab.
 
 ## Notes
 
-- Windows may show a SmartScreen or antivirus warning for new or unsigned builds. Each release lists a SHA256 hash you can check with `Get-FileHash .\OLED-Engine.exe` in PowerShell.
+- Windows may show a SmartScreen or antivirus warning for new builds. Each release lists a SHA256 hash you can check with `Get-FileHash .\OLED-Engine.exe` in PowerShell.
 - Found a bug or have an idea? Open an [issue](../../issues).
 
 ## Building from source
 
 Requires [AutoHotkey v2](https://www.autohotkey.com/) and its Ahk2Exe compiler. Compile `OLED Engine.ahk`. The files in `scripts\` are included automatically.
+
+## Support
+
+If you find OLED Engine useful, you can support development on [Ko-fi](https://ko-fi.com/dxrksin).
