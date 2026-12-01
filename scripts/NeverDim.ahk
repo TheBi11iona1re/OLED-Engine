@@ -22,6 +22,7 @@
 ; Click-through overlays (NVIDIA / Steam / Game Bar style), tool windows and the shell are ignored.
 ;
 ; This file only defines a class. The engine calls NeverDim.Parse() / NeverDim.Evaluate() / NeverDim.Open().
+; [share-never-dim] Evaluate() also treats an app that is sharing the screen as a Never Dim app (see CheckShare).
 ; ==============================================================================
 class NeverDim {
     static ALL        := 31                ; F + M + W + B + N
@@ -120,7 +121,219 @@ class NeverDim {
     ; ==========================================================================
     ; Evaluation (called by the engine's IsExcludedProcessRunning, cached there for 1 s)
     ; ==========================================================================
+    ; ==========================================================================
+    ; [share-never-dim] Screen share / live stream detection
+    ; Windows records which app is capturing the screen (the record behind the capture indicator). An app that is
+    ; capturing RIGHT NOW has LastUsedTimeStop = 0. This covers Discord Go Live, Teams, Zoom, OBS and any other app that
+    ; uses Windows screen capture, so no list of names is needed. The reason shows in Live Status and the tray tooltip.
+    ; ==========================================================================
+    ; [share-gpu] Second signal, for apps that do not use Windows' capture record (Root and many Electron / browser based apps):
+    ; any process that is using the GPU's video ENCODE engine is sharing, streaming, recording or on a video call. Read from
+    ; the "GPU Engine" performance counters (Windows 10 1709+), sampled every 2 s, result held for 8 s so it cannot flicker.
+    static PdhState   := 0                 ; 0 not started, 1 ready, -1 not available on this PC
+    static PdhQuery   := 0
+    static PdhCounter := 0
+    static PdhTick    := 0
+    static GpuUntil   := 0
+    static GpuWhy     := ""
+
+    static CheckGpuEncode() {
+        now := A_TickCount
+        if (now - this.PdhTick >= 2000) {
+            this.PdhTick := now
+            try this.SampleGpu(now)
+        }
+        return (now < this.GpuUntil)
+    }
+
+    static PdhInit() {
+        if (this.PdhState != 0) {
+            return (this.PdhState = 1)
+        }
+        this.PdhState := -1
+        q := 0
+        if (DllCall("pdh\PdhOpenQueryW", "Ptr", 0, "UPtr", 0, "Ptr*", &q, "UInt") != 0) {
+            return false
+        }
+        c := 0
+        if (DllCall("pdh\PdhAddEnglishCounterW", "Ptr", q, "WStr", "\GPU Engine(*)\Utilization Percentage", "UPtr", 0, "Ptr*", &c, "UInt") != 0) {
+            DllCall("pdh\PdhCloseQuery", "Ptr", q)
+            return false
+        }
+        DllCall("pdh\PdhCollectQueryData", "Ptr", q, "UInt")      ; first sample: the percentages need two
+        this.PdhQuery := q
+        this.PdhCounter := c
+        this.PdhState := 1
+        return true
+    }
+
+    static SampleGpu(now) {
+        static skip := Map("system", 1, "dwm.exe", 1, "nvidia share.exe", 1, "nvcontainer.exe", 1, "nvsphelper64.exe", 1,
+            "gamebar.exe", 1, "gamebarftserver.exe", 1, "gamebarpresencewriter.exe", 1)
+        if !this.PdhInit() {
+            return
+        }
+        DllCall("pdh\PdhCollectQueryData", "Ptr", this.PdhQuery, "UInt")
+        size := 0, count := 0
+        rc := DllCall("pdh\PdhGetFormattedCounterArrayW", "Ptr", this.PdhCounter, "UInt", 0x200, "UInt*", &size, "UInt*", &count, "Ptr", 0, "UInt")
+        if (rc != 0x800007D2 || size = 0) {                      ; PDH_MORE_DATA = "tell me how big the buffer must be"
+            return
+        }
+        buf := Buffer(size, 0)
+        rc := DllCall("pdh\PdhGetFormattedCounterArrayW", "Ptr", this.PdhCounter, "UInt", 0x200, "UInt*", &size, "UInt*", &count, "Ptr", buf, "UInt")
+        if (rc != 0) {
+            return
+        }
+        own := DllCall("GetCurrentProcessId", "UInt")
+        Loop count {
+            off := (A_Index - 1) * 24                              ; item = name pointer, status, double value (24 bytes on 32 and 64 bit)
+            if (NumGet(buf, off + 16, "Double") <= 0) {
+                continue
+            }
+            name := StrGet(NumGet(buf, off, "Ptr"), "UTF-16")
+            if (!InStr(name, "engtype_VideoEncode") || !RegExMatch(name, "pid_(\d+)_", &m)) {
+                continue
+            }
+            pid := Integer(m[1])
+            exe := ""
+            try exe := ProcessGetName(pid)
+            if (pid = own || exe = "" || skip.Has(StrLower(exe))) {
+                continue
+            }
+            this.GpuWhy := RegExReplace(exe, "i)\.exe$") " (sharing / streaming)"
+            this.GpuUntil := now + 8000
+            return
+        }
+    }
+
+    ; [share-fullscreen] Call / share apps (Share_Fullscreen_Apps in the main script): the moment one of them is FULLSCREEN
+    ; (covers its whole monitor, not hidden behind another window) the screens stay awake. A call app only goes fullscreen
+    ; to show a screen share / stream, and this needs no capture record, so it works for Root, Discord, Teams, Zoom ...
+    static CheckCallFullscreen() {
+        global Share_Fullscreen_Apps
+        static parsedFrom := "", names := []
+        if (Share_Fullscreen_Apps = "") {
+            return false
+        }
+        if (parsedFrom != Share_Fullscreen_Apps) {
+            parsedFrom := Share_Fullscreen_Apps
+            names := []
+            for part in StrSplit(Share_Fullscreen_Apps, ",") {
+                part := StrLower(Trim(part))
+                if (part != "") {
+                    names.Push(part)
+                }
+            }
+        }
+        running := this.AllProcessNames()                      ; one process snapshot, not one per name
+        need := Map()
+        for nm in names {
+            if running.Has(nm) {
+                need[nm] := true
+            }
+        }
+        if (need.Count = 0) {
+            return false
+        }
+        states := this.WalkWindows(need)                       ; state 1 = covers the whole monitor and is not covered by another window
+        for nm in need {
+            if (states.Has(nm) && states[nm] = 1) {
+                this.Why := RegExReplace(running[nm], "i)\.exe$") " (fullscreen)"
+                this.LogShare()
+                return true
+            }
+        }
+        return false
+    }
+
     static Evaluate() {
+        global Never_Dim_On_Share
+        if this.EvaluateList() {
+            return true
+        }
+        if (Never_Dim_On_Share && (this.CheckCallFullscreen() || this.CheckShare())) {
+            return true
+        }
+        return false
+    }
+
+    static CheckShare() {
+        static base := "HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\"
+        static caps := ["graphicsCaptureProgrammatic", "graphicsCaptureWithoutBorder"]
+        nowFt  := DateDiff(A_NowUTC, "16010101000000", "Seconds") * 10000000
+        bootFt := nowFt - A_TickCount * 10000                  ; entries older than this boot are leftovers, not a live share
+        for cap in caps {
+            root := base cap
+            try {
+                Loop Reg, root, "K" {
+                    name := A_LoopRegName
+                    if (name = "NonPackaged") {                ; desktop apps: key name is the exe path with # instead of \
+                        npRoot := root "\NonPackaged"
+                        Loop Reg, npRoot, "K" {
+                            exePath := A_LoopRegName
+                            exe := SubStr(exePath, InStr(exePath, "#", , -1) + 1)
+                            if (ProcessExist(exe) && this.CaptureActive(npRoot "\" exePath, bootFt)) {
+                                this.Why := RegExReplace(exe, "i)\.exe$") " (screen share)"
+                                this.LogShare()
+                                return true
+                            }
+                        }
+                    } else if this.CaptureActive(root "\" name, bootFt) {   ; Store apps (new Teams, ...): key name is the package family
+                        this.Why := StrSplit(name, "_")[1] " (screen share)"
+                        this.LogShare()
+                        return true
+                    }
+                }
+            }
+        }
+        if this.CheckGpuEncode() {                                 ; [share-gpu] no capture record: look for a video encoder in use
+            this.Why := this.GpuWhy
+            this.LogShare()
+            return true
+        }
+        return false
+    }
+
+    ; key = full "HKCU\..." path. The two values are 64-bit numbers, which RegRead can't be trusted with, so they are read through
+    ; RegGetValueW directly (HKEY_CURRENT_USER sign-extended = -2147483647; flags 0x40 REG_QWORD | 0x10 REG_DWORD).
+    static CaptureActive(key, bootFt) {
+        sub   := SubStr(key, 6)
+        stop  := this.ReadNum(sub, "LastUsedTimeStop")
+        start := this.ReadNum(sub, "LastUsedTimeStart")
+        if (stop = "" || start = "") {
+            return false
+        }
+        return (stop = 0 && start > 0 && start >= bootFt - 600000000)
+    }
+
+    static ReadNum(sub, name) {
+        buf := Buffer(8, 0)
+        cb  := 8
+        rc := DllCall("advapi32\RegGetValueW", "Ptr", -2147483647, "WStr", sub, "WStr", name, "UInt", 0x50, "Ptr", 0, "Ptr", buf, "UInt*", &cb, "Int")
+        return (rc = 0) ? NumGet(buf, 0, "Int64") : ""
+    }
+
+    ; One debug-log line each time the detected sharing app changes (only written when Debug Log is on)
+    static LogShare() {
+        static last := ""
+        if (this.Why != last) {
+            last := this.Why
+            try DebugLogEvent("Never dim: " this.Why, "DEBUG")
+        }
+    }
+
+    ; Called by Apply / Save & Close with the checkbox value: applied and saved
+    static SetShare(on) {
+        global Never_Dim_On_Share, lastExcludedCheckTick, IniPath, ConfigDir
+        Never_Dim_On_Share := !!on
+        lastExcludedCheckTick := 0
+        try DirCreate(ConfigDir)                  ; the config folder may not exist yet: without it the save below silently fails and the box re-ticks itself on restart
+        try IniWrite(on ? 1 : 0, IniPath, "NeverDim", "OnShare")
+        try DebugLogEvent("Never dim during screen share: " (on ? "on" : "off"), "DEBUG")
+    }
+
+    ; The list of apps from Settings (the original evaluation)
+    static EvaluateList() {
         this.Why := ""
         need := Map()
         for key, mask in this.Rules {

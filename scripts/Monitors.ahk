@@ -182,6 +182,7 @@ OnDisplayOrPowerChange(wParam, lParam, msg, hwnd) {
     }
     lastDisplayChangeTick := A_TickCount
     SetTimer(HandleDisplayOrPowerChange, -500)               ; a burst of messages becomes one handler run
+SetTimer(() => (IsObject(SettingsGui) ? BackdropCheckMonitorNow(SettingsGui.Hwnd, true) : 0), -150)
 }
 
 HandleDisplayOrPowerChange() {

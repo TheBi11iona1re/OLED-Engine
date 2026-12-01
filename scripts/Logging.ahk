@@ -4,7 +4,7 @@
 ; Part of OLED Engine. Included by OLED_Engine.ahk (see its "FEATURE MODULES" block);
 ; do not run this file on its own. The code below was moved out of OLED_Engine.ahk unchanged.
 ;
-; Functions (13):
+; Functions (14 + GameDebugLog watcher):
 ;   PushRingLog, OpenErrorLogFile, OnScriptRuntimeError, PrependToLogFile, GetEffectiveDebugLogPath,
 ;   OpenDebugLogFile, DebugLogEvent, OnOff, FriendlyCtx, MonListText, LogPrimaryDim, LogPrimaryWake,
 ;   ShowHideDiagnostics
@@ -275,4 +275,64 @@ ShowHideDiagnostics() {
     A_Clipboard := out
     DebugLogEvent("Hide diagnostics: " StrReplace(out, "`n", " | "))
     SelfTest.Show(out)    ; report window with a "Run Self-Test" button (scripts\SelfTest.ahk)
+}
+
+; ==============================================================================
+; Game launch -> debug log OFF (one time, at launch only)
+;
+;   * When a game session starts, Debug_Log_Enabled is set to false and written to the ini, so it stays off
+;     after the game closes.
+;   * Nothing else is ever done: no forcing while the game runs, nothing on exit. If you switch debug logging
+;     back on during the game it simply stays on (and stays on after exit), because the watcher only acts at
+;     the moment of launch.
+;
+; Call StartGameDebugLogWatcher() once at startup (after LoadSettingsFromIni()).
+; ==============================================================================
+
+StartGameDebugLogWatcher() {
+    SetTimer(GameDebugLogTick, 1500)
+}
+
+; Edit this one function to change what counts as "a game".
+IsGameSessionNow() {
+    try {
+        if IsCompGameRunning() {
+            return true
+        }
+        ctx := GetPrimaryContext()
+        return (ctx = "comp_game" || ctx = "normal_game")
+    }
+    return false
+}
+
+GameDebugLogTick() {
+    global Debug_Log_Enabled, IniPath, DebugLogChkCtrl
+    static inGame := false, hitTicks := 0, missTicks := 0
+
+    if IsGameSessionNow() {
+        hitTicks += 1
+        missTicks := 0
+    } else {
+        missTicks += 1
+        hitTicks := 0
+    }
+
+    ; Debounce: ~3 s of game to count as launched, ~15 s of no game to count as exited (alt-tab / loading screens)
+    if (!inGame && hitTicks >= 2) {
+        inGame := true
+        if (IsSet(Debug_Log_Enabled) && Debug_Log_Enabled) {
+            PushRingLog("Game detected - debug log turned off (stays off after the game unless you re-enable it)")
+            Debug_Log_Enabled := false
+            try IniWrite(0, IniPath, "General", "DebugLog")
+            ; If the Settings window is open, untick its checkbox too, otherwise pressing Apply would switch logging back on
+            try {
+                if (IsSet(DebugLogChkCtrl) && IsObject(DebugLogChkCtrl)) {
+                    DebugLogChkCtrl.Value := 0
+                    DebugLogChkCtrl.Redraw()
+                }
+            }
+        }
+    } else if (inGame && missTicks >= 10) {
+        inGame := false
+    }
 }

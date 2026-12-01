@@ -1,4 +1,4 @@
-﻿; ==============================================================================
+; ==============================================================================
 ; SettingsStore.ahk  -  Loading / saving settings: settings.ini, the Part 1 lines in OLED_Engine.ahk, per-monitor settings, wake modes, gentle dim, list parsing
 ;
 ; Part of OLED Engine. Included by OLED_Engine.ahk (see its "FEATURE MODULES" block);
@@ -447,7 +447,7 @@ SaveSettingsToIni() {
 ; They are kept in settings.ini under [App]. The .exe reads them back at startup; the .ahk keeps
 ; using the values written into the script, so editing PART 1 by hand still works there.
 ; ------------------------------------------------------------------------------
-LoadAppSettingsFromIni() {
+LoadAppSettingsFromIni(force := false) {
     global IniPath
     global OLED_HDR_SDR_Mode_Enabled, Comp_Game_Auto_SDR_Enabled
     global Primary_Dim_Percent, Primary_HDR_Dim_Percent, Primary_Fade_Ms
@@ -460,7 +460,7 @@ LoadAppSettingsFromIni() {
     global Mon1_Hotkey, Mon2_Hotkey, Mon3_Hotkey, Mon4_Hotkey, Mon5_Hotkey
     global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey
 
-    if (!A_IsCompiled || !FileExist(IniPath)) {
+    if ((!A_IsCompiled && !force) || !FileExist(IniPath)) {
         return
     }
 

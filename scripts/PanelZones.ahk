@@ -6,6 +6,9 @@
 ;    (a static panel, HUD, sidebar, chat list...). The shape is saved relative to the window, so it follows
 ;    the window when it is moved, resized, or dragged to another monitor (any DPI).
 ;  - Every zone has its own settings: Expand (px) per edge, and "clear while the mouse is over it" + return delay.
+;  - Invert: dims the whole window EXCEPT the zone (useful for padding / window borders around the content).
+;  - Pin to window edges (rectangles): the zone follows fixed pixel offsets (left / top / right / bottom) measured
+;    from the window edges, so each side can be fine-tuned on its own.
 ;  - The zone is covered by a black overlay that sits directly above that app window only.
 ;  - Settings are stored in config\panel_zones.ini.
 ;
@@ -18,7 +21,10 @@ class PanelZones {
     static DimPct      := 100
     static FadeMs      := 300
     ; each zone: { name, exe, title, shape: "rect"|"free", on, pts: [[fx, fy], ...],
-    ;              gl, gt, gr, gb (expand px per edge), hover (bool), delay (seconds) }
+    ;              gl, gt, gr, gb (expand px per edge), hover (bool), delay (seconds),
+    ;              inv (bool: dim everything except the zone),
+    ;              pin (bool: rectangle uses the window-edge offsets below instead of the drawn points),
+    ;              offL, offT, offR, offB (px from the window's left / top / right / bottom edge, used when pin) }
     static Zones       := []
 
     ; ---- draft (what the Settings tab edits until Apply) ----
@@ -96,7 +102,13 @@ class PanelZones {
                 , gr: PanelZones._Int(IniRead(ini, sec, "GrowR", 0), 0, -1000, 1000)
                 , gb: PanelZones._Int(IniRead(ini, sec, "GrowB", 0), 0, -1000, 1000)
                 , hover: PanelZones._Int(IniRead(ini, sec, "Hover", legacyHover), 1, 0, 1) != 0
-                , delay: PanelZones._Int(IniRead(ini, sec, "Delay", legacyDelay), 2, 0, 600) })
+                , delay: PanelZones._Int(IniRead(ini, sec, "Delay", legacyDelay), 2, 0, 600)
+                , inv: PanelZones._Int(IniRead(ini, sec, "Invert", 0), 0, 0, 1) != 0
+                , pin: PanelZones._Int(IniRead(ini, sec, "Pin", 0), 0, 0, 1) != 0
+                , offL: PanelZones._Int(IniRead(ini, sec, "OffL", 0), 0, 0, 5000)
+                , offT: PanelZones._Int(IniRead(ini, sec, "OffT", 0), 0, 0, 5000)
+                , offR: PanelZones._Int(IniRead(ini, sec, "OffR", 0), 0, 0, 5000)
+                , offB: PanelZones._Int(IniRead(ini, sec, "OffB", 0), 0, 0, 5000) })
         }
         PanelZones.Zones := zones
     }
@@ -125,6 +137,12 @@ class PanelZones {
             IniWrite(z.gb, ini, sec, "GrowB")
             IniWrite(z.hover ? 1 : 0, ini, sec, "Hover")
             IniWrite(z.delay, ini, sec, "Delay")
+            IniWrite(z.inv ? 1 : 0, ini, sec, "Invert")
+            IniWrite(z.pin ? 1 : 0, ini, sec, "Pin")
+            IniWrite(z.offL, ini, sec, "OffL")
+            IniWrite(z.offT, ini, sec, "OffT")
+            IniWrite(z.offR, ini, sec, "OffR")
+            IniWrite(z.offB, ini, sec, "OffB")
             IniWrite(PanelZones._FormatPts(z.pts), ini, sec, "Pts")
         }
     }
@@ -156,7 +174,8 @@ class PanelZones {
                 pts.Push([p[1], p[2]])
             }
             out.Push({ name: z.name, exe: z.exe, title: z.title, shape: z.shape, on: z.on, pts: pts
-                , gl: z.gl, gt: z.gt, gr: z.gr, gb: z.gb, hover: z.hover, delay: z.delay })
+                , gl: z.gl, gt: z.gt, gr: z.gr, gb: z.gb, hover: z.hover, delay: z.delay
+                , inv: z.inv, pin: z.pin, offL: z.offL, offT: z.offT, offR: z.offR, offB: z.offB })
         }
         return out
     }
@@ -293,8 +312,17 @@ class PanelZones {
                         continue
                     }
                     PanelZones._Layout(e, rc)
-                    ; per-zone "clear while the mouse is over it"
-                    inZone := e.z.hover && (underRoot = e.hwnd || underOwner = e.hwnd) && PanelZones._PtInPoly(cx, cy, e.abs)
+                    ; per-zone "clear while the mouse is over it". Normal zone: the mouse is inside the shape.
+                    ; Inverted zone: the dimmed part is everything outside the shape, so the mouse is inside the window but outside the shape.
+                    inZone := false
+                    if (e.z.hover && (underRoot = e.hwnd || underOwner = e.hwnd)) {
+                        inPoly := PanelZones._PtInPoly(cx, cy, e.abs)
+                        if e.z.inv {
+                            inZone := !inPoly && cx >= rc.l && cx < rc.r && cy >= rc.t && cy < rc.b
+                        } else {
+                            inZone := inPoly
+                        }
+                    }
                     if inZone {
                         e.last := now
                     }
@@ -384,7 +412,7 @@ class PanelZones {
         }
         return { hwnd: hwnd, ov: ov, z: z, alpha: 0, shownAlpha: -1, shown: false, last: 0
             , x: 0, y: 0, w: 1, h: 1, gx: 0, gy: 0, gw: 0, gh: 0
-            , key: "", winW: 0, winH: 0, rgnPending: true, abs: [] }
+            , key: "", winW: 0, winH: 0, rgnPending: true, hasRgn: false, abs: [] }
     }
 
     ; Visible frame of the window in physical pixels; 0 = nothing to cover (minimized, hidden, cloaked)
@@ -413,6 +441,7 @@ class PanelZones {
     ; Converts the saved window-relative shape (fractions) into screen pixels for the window's current rect,
     ; then applies the zone's own Expand values (left / top / right / bottom, in pixels).
     ; Rectangles expand exactly. For freeform shapes, the points sitting on an outer edge (within 3 px) move outward.
+    ; Edge-pinned rectangles take their position from the zone's window-edge offsets instead of the drawn points.
     static _Layout(e, rc) {
         w := rc.r - rc.l
         h := rc.b - rc.t
@@ -428,13 +457,22 @@ class PanelZones {
         }
         z := e.z
         base := []
+        if (z.pin && z.shape = "rect") {
+            ; edge-pinned rectangle: fixed pixel offsets measured from each window edge
+            pl := rc.l + z.offL
+            pt := rc.t + z.offT
+            pr := Max(pl + 1, rc.r - z.offR)
+            pb := Max(pt + 1, rc.b - z.offB)
+            base := [[pl, pt], [pr, pt], [pr, pb], [pl, pb]]
+        } else {
+            for p in z.pts {
+                base.Push([rc.l + Round(p[1] * w), rc.t + Round(p[2] * h)])
+            }
+        }
         minX := 0x7FFFFFFF, minY := 0x7FFFFFFF, maxX := -0x7FFFFFFF, maxY := -0x7FFFFFFF
-        for p in z.pts {
-            ax := rc.l + Round(p[1] * w)
-            ay := rc.t + Round(p[2] * h)
-            base.Push([ax, ay])
-            minX := Min(minX, ax), maxX := Max(maxX, ax)
-            minY := Min(minY, ay), maxY := Max(maxY, ay)
+        for p in base {
+            minX := Min(minX, p[1]), maxX := Max(maxX, p[1])
+            minY := Min(minY, p[2]), maxY := Max(maxY, p[2])
         }
         tol := (z.shape = "free") ? 3 : 0
         abs := []
@@ -459,10 +497,18 @@ class PanelZones {
             minY2 := Min(minY2, ay), maxY2 := Max(maxY2, ay)
         }
         e.abs := abs
-        e.x := minX2
-        e.y := minY2
-        e.w := Max(1, maxX2 - minX2)
-        e.h := Max(1, maxY2 - minY2)
+        if z.inv {
+            ; inverted: the overlay covers the whole window; the zone shape is cut out of it (see _ApplyRegion)
+            e.x := rc.l
+            e.y := rc.t
+            e.w := Max(1, w)
+            e.h := Max(1, h)
+        } else {
+            e.x := minX2
+            e.y := minY2
+            e.w := Max(1, maxX2 - minX2)
+            e.h := Max(1, maxY2 - minY2)
+        }
     }
 
     static _Place(e) {
@@ -498,8 +544,11 @@ class PanelZones {
             after := -1        ; app is AlwaysOnTop
         }
         DllCall("SetWindowPos", "Ptr", ovHwnd, "Ptr", after, "Int", e.x, "Int", e.y, "Int", e.w, "Int", e.h, "UInt", flags)
-        if (e.z.shape = "free" && (e.rgnPending || changed)) {
+        if ((e.z.shape = "free" || e.z.inv) && (e.rgnPending || changed)) {
             PanelZones._ApplyRegion(e)
+        } else if (e.hasRgn && e.z.shape != "free" && !e.z.inv) {
+            DllCall("user32\SetWindowRgn", "Ptr", ovHwnd, "Ptr", 0, "Int", 1)    ; mode switched back to a plain rectangle: drop the old clip
+            e.hasRgn := false
         }
         e.rgnPending := false
         e.shown := true
@@ -509,22 +558,36 @@ class PanelZones {
         e.gh := e.h
     }
 
-    ; Clips the overlay to the freeform polygon
+    ; Clips the overlay to the freeform polygon. Inverted zones: clips it to the whole window minus the polygon.
     static _ApplyRegion(e) {
         n := e.abs.Length
         if (n < 3) {
             return
         }
+        inv := !!e.z.inv
         buf := Buffer(8 * n, 0)
         for i, p in e.abs {
-            ; GDI polygon regions leave out the right / bottom edge: push those points 1 px out so the edge is covered
-            NumPut("Int", p[1] - e.x + (p[1] = e.x + e.w ? 1 : 0), buf, (i - 1) * 8)
-            NumPut("Int", p[2] - e.y + (p[2] = e.y + e.h ? 1 : 0), buf, (i - 1) * 8 + 4)
+            ; GDI polygon regions leave out the right / bottom edge: push those points 1 px out so the edge is covered.
+            ; (Not for inverted zones: the hole must be exactly the zone.)
+            NumPut("Int", p[1] - e.x + (!inv && p[1] = e.x + e.w ? 1 : 0), buf, (i - 1) * 8)
+            NumPut("Int", p[2] - e.y + (!inv && p[2] = e.y + e.h ? 1 : 0), buf, (i - 1) * 8 + 4)
         }
         rgn := DllCall("gdi32\CreatePolygonRgn", "Ptr", buf, "Int", n, "Int", 2, "Ptr")    ; 2 = WINDING
-        if rgn {
-            DllCall("user32\SetWindowRgn", "Ptr", e.ov.Hwnd, "Ptr", rgn, "Int", 1)        ; Windows owns the region now
+        if !rgn {
+            return
         }
+        if inv {
+            full := DllCall("gdi32\CreateRectRgn", "Int", 0, "Int", 0, "Int", e.w, "Int", e.h, "Ptr")
+            if !full {
+                DllCall("gdi32\DeleteObject", "Ptr", rgn)
+                return
+            }
+            DllCall("gdi32\CombineRgn", "Ptr", full, "Ptr", full, "Ptr", rgn, "Int", 4)    ; RGN_DIFF: window minus zone
+            DllCall("gdi32\DeleteObject", "Ptr", rgn)
+            rgn := full
+        }
+        DllCall("user32\SetWindowRgn", "Ptr", e.ov.Hwnd, "Ptr", rgn, "Int", 1)        ; Windows owns the region now
+        e.hasRgn := true
     }
 
     static _PtInPoly(x, y, pts) {
@@ -657,17 +720,39 @@ class PanelZones {
 
         tb := Gui("+AlwaysOnTop +ToolWindow", "Draw zone - " exe)
         tb.SetFont("s9", "Segoe UI")
-        tb.AddText("w430", "Drag over the window to mark the area to dim.`nFreeform: hold and trace the shape. Right-click clears the shape.`nEnter = save, Esc = cancel.")
+        tb.AddText("w430", "Drag over the window to mark the area to dim.`nFreeform: hold and trace the shape. Right-click clears the shape.`nOr type exact pixel distances from the window edges below. Enter = save, Esc = cancel.")
         rbRect := tb.AddRadio("xm w110 Checked", "Rectangle")
         rbFree := tb.AddRadio("x+10 w110", "Freeform")
         btnClear := tb.AddButton("x+20 w70", "Clear")
         btnDone  := tb.AddButton("x+8 w70 Default", "Done")
         btnCancel := tb.AddButton("x+8 w70", "Cancel")
+        ; exact numbers: distance in px from each window edge to the matching edge of the rectangle (two-way with the mouse)
+        tb.AddText("xm y+10 w62 +0x100", "Edge offsets")
+        tb.AddText("x+4 w28 +0x100", "Left")
+        edL := tb.AddEdit("x+2 w46 Number Limit5")
+        tb.AddUpDown("Range0-5000")
+        tb.AddText("x+6 w26 +0x100", "Top")
+        edT := tb.AddEdit("x+2 w46 Number Limit5")
+        tb.AddUpDown("Range0-5000")
+        tb.AddText("x+6 w34 +0x100", "Right")
+        edR := tb.AddEdit("x+2 w46 Number Limit5")
+        tb.AddUpDown("Range0-5000")
+        tb.AddText("x+6 w44 +0x100", "Bottom")
+        edB := tb.AddEdit("x+2 w46 Number Limit5")
+        tb.AddUpDown("Range0-5000")
+        chkInv := tb.AddCheckbox("xm y+8 w430", "Invert: dim the whole window except this zone")
 
-        st := { pts: [], free: false, drag: false, have: false, done: false, ok: false, x0: 0, y0: 0, x1: 0, y1: 0 }
+        st := { pts: [], free: false, drag: false, have: false, done: false, ok: false, x0: 0, y0: 0, x1: 0, y1: 0, typed: false, inv: false }
+        ; fields -> rectangle (typing numbers). Matching the current rectangle is a no-op, so filling the fields from the mouse is safe.
+        fromFields := (*) => PanelZones._DrawFromFields(st, edL, edT, edR, edB, rbRect, w, h)
+        edL.OnEvent("Change", fromFields)
+        edT.OnEvent("Change", fromFields)
+        edR.OnEvent("Change", fromFields)
+        edB.OnEvent("Change", fromFields)
         doneFn   := (*) => (st.have ? (st.ok := true, st.done := true) : ToolTip("Draw an area first", , , 2))
         cancelFn := (*) => (st.done := true)
-        clearFn  := (*) => (st.have := false, st.drag := false, st.pts := [])
+        clearFn  := (*) => (st.have := false, st.drag := false, st.pts := [], st.typed := false
+            , edL.Value := "", edT.Value := "", edR.Value := "", edB.Value := "")
         btnDone.OnEvent("Click", doneFn)
         btnCancel.OnEvent("Click", cancelFn)
         btnClear.OnEvent("Click", clearFn)
@@ -709,6 +794,7 @@ class PanelZones {
                         st.y1 := st.y0
                         st.pts := [[st.x0, st.y0]]
                         st.have := false
+                        st.typed := false
                     }
                 }
                 if (lDown && st.drag) {
@@ -732,11 +818,34 @@ class PanelZones {
                     st.drag := false
                     st.pts := []
                 }
+                if (st.drag || st.have) {
+                    if st.free {
+                        if (edL.Value != "" || edT.Value != "" || edR.Value != "" || edB.Value != "") {
+                            edL.Value := "", edT.Value := "", edR.Value := "", edB.Value := ""
+                        }
+                    } else if (!st.typed && !PanelZones._FieldFocused(edL, edT, edR, edB)) {
+                        fl := Min(st.x0, st.x1), ft := Min(st.y0, st.y1), fr := w - Max(st.x0, st.x1), fb := h - Max(st.y0, st.y1)
+                        if (edL.Value != fl) {
+                            edL.Value := fl
+                        }
+                        if (edT.Value != ft) {
+                            edT.Value := ft
+                        }
+                        if (edR.Value != fr) {
+                            edR.Value := fr
+                        }
+                        if (edB.Value != fb) {
+                            edB.Value := fb
+                        }
+                    }
+                }
+                st.inv := !!chkInv.Value    ; live: the preview follows the Invert checkbox
                 PanelZones._Paint(ov.Hwnd, w, h, st)
                 prevL := lDown
                 Sleep(12)
             }
         } finally {
+            try st.inv := !!chkInv.Value
             try Hotkey("Enter", "Off")
             try Hotkey("Escape", "Off")
             OnMessage(0x20, cursorFn, 0)
@@ -767,8 +876,67 @@ class PanelZones {
         defName := RegExReplace(exe, "i)\.exe$") " zone " n
         ib := InputBox("Name for this zone:", "Panel Zones", "w320 h130", defName)
         name := (ib.Result = "OK" && Trim(ib.Value) != "") ? Trim(ib.Value) : defName
+        ; typed numbers = edge-pinned rectangle. The drawing layer may use another DPI space than the overlays,
+        ; so the pixel values are scaled to the physical window size the overlays use.
+        pin := false
+        offL := 0, offT := 0, offR := 0, offB := 0
+        if (!st.free && st.typed) {
+            pin := true
+            phys := PanelZones._PhysRect(hwnd)
+            k := (phys && w > 0) ? ((phys.r - phys.l) / w) : 1
+            offL := Max(0, Min(5000, Round(Min(st.x0, st.x1) * k)))
+            offT := Max(0, Min(5000, Round(Min(st.y0, st.y1) * k)))
+            offR := Max(0, Min(5000, Round((w - Max(st.x0, st.x1)) * k)))
+            offB := Max(0, Min(5000, Round((h - Max(st.y0, st.y1)) * k)))
+        }
         return { name: name, exe: exe, title: "", shape: st.free ? "free" : "rect", on: true, pts: pts
-            , gl: 0, gt: 0, gr: 0, gb: 0, hover: true, delay: 2 }
+            , gl: 0, gt: 0, gr: 0, gb: 0, hover: true, delay: 2
+            , inv: !!st.inv, pin: pin, offL: offL, offT: offT, offR: offR, offB: offB }
+    }
+
+    ; Window frame in physical pixels, regardless of this thread's DPI awareness
+    static _PhysRect(hwnd) {
+        oldCtx := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")
+        try {
+            return PanelZones._WinRect(hwnd)
+        } finally {
+            if oldCtx {
+                DllCall("SetThreadDpiAwarenessContext", "Ptr", oldCtx, "Ptr")
+            }
+        }
+    }
+
+    ; True while the user is typing in one of the offset boxes (the mouse must not overwrite what is being typed)
+    static _FieldFocused(edL, edT, edR, edB) {
+        f := DllCall("GetFocus", "Ptr")
+        return f && (f = edL.Hwnd || f = edT.Hwnd || f = edR.Hwnd || f = edB.Hwnd)
+    }
+
+    ; Draw toolbar: typed offsets -> rectangle on the drawing layer
+    static _DrawFromFields(st, edL, edT, edR, edB, rbRect, w, h) {
+        vals := []
+        for ed in [edL, edT, edR, edB] {
+            v := Trim(ed.Value)
+            if !IsInteger(v) {
+                return
+            }
+            vals.Push(Integer(v))
+        }
+        x0 := vals[1], y0 := vals[2], x1 := w - vals[3], y1 := h - vals[4]
+        if (x1 - x0 < 4 || y1 - y0 < 4) {
+            return
+        }
+        if (!st.free && st.have && Min(st.x0, st.x1) = x0 && Min(st.y0, st.y1) = y0
+            && Max(st.x0, st.x1) = x1 && Max(st.y0, st.y1) = y1) {
+            return    ; same as the current shape (the fields were just filled from the mouse)
+        }
+        rbRect.Value := 1
+        st.free := false
+        st.drag := false
+        st.x0 := x0, st.y0 := y0, st.x1 := x1, st.y1 := y1
+        st.pts := []
+        st.have := true
+        st.typed := true
     }
 
     ; The cursor can never sit on the very last pixel (max = size - 1), so anything within 2 px of an edge snaps to the edge
@@ -795,42 +963,48 @@ class PanelZones {
         if !hdc {
             return
         }
-        mdc := DllCall("gdi32\CreateCompatibleDC", "Ptr", hdc, "Ptr")
-        bmp := DllCall("gdi32\CreateCompatibleBitmap", "Ptr", hdc, "Int", w, "Int", h, "Ptr")
-        oldBmp := DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", bmp, "Ptr")
-        bg := DllCall("gdi32\CreateSolidBrush", "UInt", 0x202020, "Ptr")
-        rcBuf := Buffer(16, 0)
-        NumPut("Int", w, rcBuf, 8)
-        NumPut("Int", h, rcBuf, 12)
-        DllCall("user32\FillRect", "Ptr", mdc, "Ptr", rcBuf, "Ptr", bg)
-        DllCall("gdi32\DeleteObject", "Ptr", bg)
-
+        ; the shape to show (if any). Highlight = the area that will be dimmed:
+        ; normal zone -> inside the shape; inverted zone -> everything outside the shape.
+        pts := []
         if (st.drag || st.have) {
-            pts := []
             if st.free {
                 pts := st.pts
             } else {
                 l := Min(st.x0, st.x1), r := Max(st.x0, st.x1), t := Min(st.y0, st.y1), b := Max(st.y0, st.y1)
                 pts := [[l, t], [r, t], [r, b], [l, b]]
             }
-            n := pts.Length
-            if (n >= 2) {
-                buf := Buffer(8 * n, 0)
-                for i, p in pts {
-                    NumPut("Int", p[1], buf, (i - 1) * 8)
-                    NumPut("Int", p[2], buf, (i - 1) * 8 + 4)
-                }
-                fill := DllCall("gdi32\CreateSolidBrush", "UInt", 0x2F6BFF, "Ptr")
-                pen  := DllCall("gdi32\CreatePen", "Int", 0, "Int", 2, "UInt", 0xFFFFFF, "Ptr")
-                oldBr := DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", fill, "Ptr")
-                oldPn := DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", pen, "Ptr")
-                DllCall("gdi32\SetPolyFillMode", "Ptr", mdc, "Int", 2)
-                DllCall("gdi32\Polygon", "Ptr", mdc, "Ptr", buf, "Int", n)
-                DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", oldBr)
-                DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", oldPn)
-                DllCall("gdi32\DeleteObject", "Ptr", fill)
-                DllCall("gdi32\DeleteObject", "Ptr", pen)
+        }
+        n := pts.Length
+        inverted := !!st.inv && n >= 3
+        baseColor  := inverted ? 0x2F6BFF : 0x202020
+        shapeColor := inverted ? 0x202020 : 0x2F6BFF
+
+        mdc := DllCall("gdi32\CreateCompatibleDC", "Ptr", hdc, "Ptr")
+        bmp := DllCall("gdi32\CreateCompatibleBitmap", "Ptr", hdc, "Int", w, "Int", h, "Ptr")
+        oldBmp := DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", bmp, "Ptr")
+        bg := DllCall("gdi32\CreateSolidBrush", "UInt", baseColor, "Ptr")
+        rcBuf := Buffer(16, 0)
+        NumPut("Int", w, rcBuf, 8)
+        NumPut("Int", h, rcBuf, 12)
+        DllCall("user32\FillRect", "Ptr", mdc, "Ptr", rcBuf, "Ptr", bg)
+        DllCall("gdi32\DeleteObject", "Ptr", bg)
+
+        if (n >= 2) {
+            buf := Buffer(8 * n, 0)
+            for i, p in pts {
+                NumPut("Int", p[1], buf, (i - 1) * 8)
+                NumPut("Int", p[2], buf, (i - 1) * 8 + 4)
             }
+            fill := DllCall("gdi32\CreateSolidBrush", "UInt", shapeColor, "Ptr")
+            pen  := DllCall("gdi32\CreatePen", "Int", 0, "Int", 2, "UInt", 0xFFFFFF, "Ptr")
+            oldBr := DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", fill, "Ptr")
+            oldPn := DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", pen, "Ptr")
+            DllCall("gdi32\SetPolyFillMode", "Ptr", mdc, "Int", 2)
+            DllCall("gdi32\Polygon", "Ptr", mdc, "Ptr", buf, "Int", n)
+            DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", oldBr)
+            DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", oldPn)
+            DllCall("gdi32\DeleteObject", "Ptr", fill)
+            DllCall("gdi32\DeleteObject", "Ptr", pen)
         }
         DllCall("gdi32\BitBlt", "Ptr", hdc, "Int", 0, "Int", 0, "Int", w, "Int", h, "Ptr", mdc, "Int", 0, "Int", 0, "UInt", 0x00CC0020)
         DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", oldBmp)
@@ -880,14 +1054,16 @@ class PanelZones {
         ctl["lv"] := lv
 
         ; ---- per-zone settings (for the selected row) ----
-        secSel := AddSectionBox(g, lay.bx, 232, lay.bw, 118, "Selected Zone  -  Expand edges (px)", dark)
+        secSel := AddSectionBox(g, lay.bx, 232, lay.bw, 212, "Selected Zone", dark)
+        tExp := g.AddText("x" lay.ix " y254 w" lay.iw " +0x100", "Expand edges (px)  -  pushes each edge of the zone outward")
+        StyleControlTheme(tExp, dark, true)
         gw := lay.iw // 4
         grow := Map()
         growCtrls := []
         for i, def in [["gl", "Left"], ["gr", "Right"], ["gt", "Top"], ["gb", "Bottom"]] {
             gx := lay.ix + (i - 1) * gw
-            lbl := g.AddText("x" gx " y259 w44 +0x100", def[2])
-            edt := g.AddEdit("x" (gx + 46) " y256 w52")
+            lbl := g.AddText("x" gx " y281 w44 +0x100", def[2])
+            edt := g.AddEdit("x" (gx + 46) " y278 w52")
             ud  := g.AddUpDown("+0x80 Range-1000-1000", 0)
             StyleControlTheme(lbl, dark)
             StyleControlTheme(edt, dark)
@@ -896,11 +1072,35 @@ class PanelZones {
             RegisterTip(edt, "Pixels this zone is pushed outward on its " StrLower(def[2]) " edge (negative values shrink it). The change shows live on the window.")
             edt.OnEvent("Change", ObjBindMethod(PanelZones, "_OnGrow", def[1]))
         }
-        chkHover := g.AddCheckbox("x" lay.ix " y292 w" (lay.iw - 200), "Clear this zone while the mouse is over it")
-        tDelay := g.AddText("x" (lay.ix + lay.iw - 190) " y294 w116 +0x100", "Dim again after (s)")
-        edtDelay := g.AddEdit("x" (lay.ix + lay.iw - 68) " y291 w52 Number Limit3")
+        ; ---- invert + edge-pinned offsets ----
+        chkInv := g.AddCheckbox("x" lay.ix " y310 w" lay.iw, "Invert: dim the whole window except this zone")
+        chkPin := g.AddCheckbox("x" lay.ix " y334 w" lay.iw, "Pin rectangle to window edges (offsets in px from each window edge)")
+        offE := Map()
+        offCtrls := []
+        for i, def in [["offL", "Left"], ["offR", "Right"], ["offT", "Top"], ["offB", "Bottom"]] {
+            ox := lay.ix + (i - 1) * gw
+            olbl := g.AddText("x" ox " y361 w44 +0x100", def[2])
+            oedt := g.AddEdit("x" (ox + 46) " y358 w52")
+            oud  := g.AddUpDown("+0x80 Range0-5000", 0)
+            StyleControlTheme(olbl, dark)
+            StyleControlTheme(oedt, dark)
+            offE[def[1]] := oedt
+            offCtrls.Push(olbl, oedt, oud)
+            RegisterTip(oedt, "Distance in pixels from the window's " StrLower(def[2]) " edge to this zone's " StrLower(def[2]) " edge. The change shows live on the window.")
+            oedt.OnEvent("Change", ObjBindMethod(PanelZones, "_OnOff", def[1]))
+        }
+        StyleControlTheme(chkInv, dark)
+        StyleControlTheme(chkPin, dark)
+        RegisterTip(chkInv, "On: everything inside the window is dimmed except the zone (handy for the padding or border around the content).")
+        RegisterTip(chkPin, "Rectangles only. The zone is placed by the four offsets below, measured from the window edges, instead of by the drawn shape.")
+        chkInv.OnEvent("Click", (*) => PanelZones._OnInvert())
+        chkPin.OnEvent("Click", (*) => PanelZones._OnPin())
+
+        chkHover := g.AddCheckbox("x" lay.ix " y394 w" (lay.iw - 200), "Clear this zone while the mouse is over it")
+        tDelay := g.AddText("x" (lay.ix + lay.iw - 190) " y396 w116 +0x100", "Dim again after (s)")
+        edtDelay := g.AddEdit("x" (lay.ix + lay.iw - 68) " y393 w52 Number Limit3")
         udDelay := g.AddUpDown("+0x80 Range0-600", 2)
-        txtSel := g.AddText("x" lay.ix " y322 w" lay.iw " +0x100", "")
+        txtSel := g.AddText("x" lay.ix " y422 w" lay.iw " +0x100", "")
         for c in [chkHover, tDelay, edtDelay] {
             StyleControlTheme(c, dark)
         }
@@ -910,22 +1110,25 @@ class PanelZones {
         chkHover.OnEvent("Click", (*) => PanelZones._OnHover())
         edtDelay.OnEvent("Change", (*) => PanelZones._OnDelay())
         ctl["grow"] := grow
+        ctl["offE"] := offE
+        ctl["chkInv"] := chkInv
+        ctl["chkPin"] := chkPin
         ctl["chkHover"] := chkHover
         ctl["edtDelay"] := edtDelay
         ctl["txtSel"] := txtSel
 
         ; ---- global dim level / fade ----
-        secDim := AddSectionBox(g, lay.bx, 358, lay.bw, 90, "Dim Level && Fade (all zones)", dark)
-        tLvl := g.AddText("x" lay.ix " y386 w" lay.dLblW " +0x100", "Dim Level")
-        sldDim := g.AddSlider("x" lay.dSldX " y384 w" lay.dSldW " NoTicks ToolTip +AltSubmit Range0-100", PanelZones._DDim)
-        txtDim := g.AddText("x" (lay.dSldX + lay.dSldW + 6) " y386 w50 +0x100", PanelZones._DDim "%")
-        tFade := g.AddText("x" lay.ix " y416 w" lay.dLblW " +0x100", "Fade (ms)")
-        sldFade := g.AddSlider("x" lay.dSldX " y414 w" lay.dSldW " NoTicks ToolTip +AltSubmit Range0-2000", PanelZones._DFade)
-        txtFade := g.AddText("x" (lay.dSldX + lay.dSldW + 6) " y416 w60 +0x100", PanelZones._DFade)
+        secDim := AddSectionBox(g, lay.bx, 452, lay.bw, 90, "Dim Level && Fade (all zones)", dark)
+        tLvl := g.AddText("x" lay.ix " y480 w" lay.dLblW " +0x100", "Dim Level")
+        sldDim := g.AddSlider("x" lay.dSldX " y478 w" lay.dSldW " NoTicks ToolTip +AltSubmit Range0-100", PanelZones._DDim)
+        txtDim := g.AddText("x" (lay.dSldX + lay.dSldW + 6) " y480 w50 +0x100", PanelZones._DDim "%")
+        tFade := g.AddText("x" lay.ix " y510 w" lay.dLblW " +0x100", "Fade (ms)")
+        sldFade := g.AddSlider("x" lay.dSldX " y508 w" lay.dSldW " NoTicks ToolTip +AltSubmit Range0-2000", PanelZones._DFade)
+        txtFade := g.AddText("x" (lay.dSldX + lay.dSldW + 6) " y510 w60 +0x100", PanelZones._DFade)
         for c in [tLvl, txtDim, tFade, txtFade, sldDim, sldFade] {
             StyleControlTheme(c, dark)
         }
-        txtHelp := g.AddText("x" lay.ix " y456 w" lay.iw " +0x100", "Add Zone: click an app window, then drag a rectangle or trace a freeform shape over the area to protect.")
+        txtHelp := g.AddText("x" lay.ix " y550 w" lay.iw " +0x100", "Add Zone: click an app window, then drag a rectangle or trace a freeform shape over the area to protect.")
         StyleControlTheme(txtHelp, dark, true)
 
         RegisterTip(chkOn, "Master switch for custom zones. Click Apply or Save & Close to use your changes.")
@@ -946,19 +1149,31 @@ class PanelZones {
         btnDel.OnEvent("Click", (*) => PanelZones._RemoveSelected())
         btnTest.OnEvent("Click", (*) => PanelZones.Preview())
 
+        ctl["chkOn"] := chkOn
+        ctl["sldDim"] := sldDim
+        ctl["txtDim"] := txtDim
+        ctl["sldFade"] := sldFade
+        ctl["txtFade"] := txtFade
         ; controls greyed out when the master switch is off (the table itself is faded by _ApplyEnabled)
-        ctl["master"] := [secZones, secSel, secDim, btnAdd, btnTest, tLvl, sldDim, txtDim, tFade, sldFade, txtFade, txtHelp]
+        ctl["master"] := [secZones, secSel, tExp, secDim, btnAdd, btnTest, tLvl, sldDim, txtDim, tFade, sldFade, txtFade, txtHelp]
         ctl["sel"]    := [btnDel, chkHover]
         ctl["selAll"] := growCtrls
         ctl["delay"]  := [tDelay, edtDelay, udDelay]
-        ctl["selAll"].Push(btnDel, chkHover, tDelay, edtDelay, udDelay)
+        ctl["pin"]    := [chkPin]
+        ctl["off"]    := offCtrls
+        ctl["selAll"].Push(btnDel, chkHover, tDelay, edtDelay, udDelay, chkInv, chkPin)
+        ctl["selAll"].Push(offCtrls*)
 
         PanelZones._FillList()
         SetTimer(PanelZones._TipFn, 120)
     }
 
     static _RowText(z) {
-        return [z.name, z.exe, (z.shape = "free") ? "Freeform" : "Rectangle"
+        shapeTxt := (z.shape = "free") ? "Freeform" : (z.pin ? "Pinned rect" : "Rectangle")
+        if z.inv {
+            shapeTxt .= " (inv)"
+        }
+        return [z.name, z.exe, shapeTxt
             , z.gl "/" z.gr "/" z.gt "/" z.gb, z.hover ? (z.delay " s") : "Off"]
     }
 
@@ -999,6 +1214,9 @@ class PanelZones {
         sel := on && (PanelZones._SelIndex() > 0)
         SetControlsEnabled(ctl["selAll"], sel)
         zone := PanelZones._SelZone()
+        rectSel := sel && IsObject(zone) && zone.shape = "rect"
+        SetControlsEnabled(ctl["pin"], rectSel)
+        SetControlsEnabled(ctl["off"], rectSel && zone.pin)
         SetControlsEnabled(ctl["delay"], sel && IsObject(zone) && zone.hover)
     }
 
@@ -1049,9 +1267,14 @@ class PanelZones {
             for key, edt in ctl["grow"] {
                 edt.Value := IsObject(z) ? z.%key% : 0
             }
+            for key, edt in ctl["offE"] {
+                edt.Value := IsObject(z) ? z.%key% : 0
+            }
+            ctl["chkInv"].Value := IsObject(z) ? (z.inv ? 1 : 0) : 0
+            ctl["chkPin"].Value := IsObject(z) ? (z.pin ? 1 : 0) : 0
             ctl["chkHover"].Value := IsObject(z) ? (z.hover ? 1 : 0) : 0
             ctl["edtDelay"].Value := IsObject(z) ? z.delay : 2
-            ctl["txtSel"].Text := IsObject(z) ? ("Editing: " z.name "  (" z.exe ")") : "Select a zone in the table to edit its Expand, hover and delay settings."
+            ctl["txtSel"].Text := IsObject(z) ? ("Editing: " z.name "  (" z.exe ")") : "Select a zone in the table to edit its Expand, Invert, edge offsets, hover and delay settings."
         }
         PanelZones._Filling := false
         PanelZones._ApplyEnabled()
@@ -1065,6 +1288,85 @@ class PanelZones {
         z.%key% := Max(-1000, Min(1000, Integer(ctrl.Value)))
         PanelZones._RefreshRow()
         PanelZones._LivePreview()
+    }
+
+    static _OnOff(key, ctrl, *) {
+        z := PanelZones._SelZone()
+        if (PanelZones._Filling || !IsObject(z) || !PanelZones._DEnabled || !IsInteger(ctrl.Value)) {
+            return
+        }
+        z.%key% := Max(0, Min(5000, Integer(ctrl.Value)))
+        PanelZones._RefreshRow()
+        PanelZones._LivePreview()
+    }
+
+    static _OnInvert() {
+        z := PanelZones._SelZone()
+        if (PanelZones._Filling || !IsObject(z) || !PanelZones._DEnabled) {
+            return
+        }
+        z.inv := !!PanelZones._Ctl["chkInv"].Value
+        PanelZones._RefreshRow()
+        PanelZones._LivePreview()
+    }
+
+    static _OnPin() {
+        z := PanelZones._SelZone()
+        if (PanelZones._Filling || !IsObject(z) || !PanelZones._DEnabled || z.shape != "rect") {
+            return
+        }
+        z.pin := !!PanelZones._Ctl["chkPin"].Value
+        ; first time pinned: start from the offsets of the rectangle that was drawn, so the zone doesn't jump
+        if (z.pin && z.offL = 0 && z.offT = 0 && z.offR = 0 && z.offB = 0) {
+            PanelZones._InitOffsets(z)
+            PanelZones._Filling := true
+            try {
+                for key, edt in PanelZones._Ctl["offE"] {
+                    edt.Value := z.%key%
+                }
+            }
+            PanelZones._Filling := false
+        }
+        PanelZones._ApplyEnabled()
+        PanelZones._RefreshRow()
+        PanelZones._LivePreview()
+    }
+
+    ; Measures the drawn rectangle against a currently open window of the zone's app and stores it as edge offsets
+    static _InitOffsets(z) {
+        if (z.pts.Length < 3) {
+            return
+        }
+        rc := 0
+        oldCtx := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")
+        try {
+            for hwnd in WinGetList("ahk_exe " z.exe) {
+                if PanelZones._IsMainWindow(hwnd, z) {
+                    rc := PanelZones._WinRect(hwnd)
+                    if rc {
+                        break
+                    }
+                }
+            }
+        } finally {
+            if oldCtx {
+                DllCall("SetThreadDpiAwarenessContext", "Ptr", oldCtx, "Ptr")
+            }
+        }
+        if !rc {
+            return
+        }
+        w := rc.r - rc.l
+        h := rc.b - rc.t
+        minX := 1, minY := 1, maxX := 0, maxY := 0
+        for p in z.pts {
+            minX := Min(minX, p[1]), maxX := Max(maxX, p[1])
+            minY := Min(minY, p[2]), maxY := Max(maxY, p[2])
+        }
+        z.offL := Max(0, Min(5000, Round(minX * w)))
+        z.offT := Max(0, Min(5000, Round(minY * h)))
+        z.offR := Max(0, Min(5000, Round((1 - maxX) * w)))
+        z.offB := Max(0, Min(5000, Round((1 - maxY) * h)))
     }
 
     ; Shows / updates the zones on the real windows immediately (no Apply needed).

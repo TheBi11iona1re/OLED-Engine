@@ -23,6 +23,10 @@ SetControlDelay(-1)
 LIVE_STATUS_FAST_MS                := 100       ; visible, on a Monitor tab (was 500)
 LIVE_STATUS_TAB_MS                 := 250       ; visible, but on a tab without a Live Status box (just watches for a tab switch)
 LIVE_STATUS_IDLE_MS                := 1000      ; minimized / hidden: only a cheap visibility check, no updates
+LIVE_STATUS_BG_MS                  := 300       ; visible on a Monitor tab but Settings is not the active window (you are working elsewhere)
+STATS_TEST_FAKE_MONITORS            := 0         ; [test] set to 2..5 to PREVIEW the Stats tab as if that many monitors were connected (layout test only, long sample numbers; 0 = off)
+LIVE_FADE_MS                       := 170       ; [live-fade] length of the soft fade-in when a Live Status text changes (0 = no fade)
+LIVE_FADE_START                    := 0.25      ; [live-fade] how visible the new text starts (0 = invisible, 1 = full)
 LiveStatusPeriodMs                 := 0         ; period the Live Status timer is currently armed with
 LiveStatusFast                     := false     ; true while the Live Status is on screen: the detection caches also shorten (see WindowContext.ahk)
 #Include %A_ScriptDir%\scripts\App Automation.ahk
@@ -32,6 +36,7 @@ LiveStatusFast                     := false     ; true while the Live Status is 
 #Include %A_ScriptDir%\scripts\SelfTest.ahk
 #Include scripts\Zone Dimming.ahk
 #Include scripts\PanelZones.ahk
+#Include scripts\UsageStats.ahk
 Browser_Dim_Fade_Ms := 350
 BrowserPreviewFadeMs := 350
 
@@ -58,6 +63,14 @@ BrowserPreviewFadeMs := 350
 ;   NEW   Live Status countdown ("Dims in 12 s"): the seconds turn red once 3 s or less are left (live-red-3: the number is its own text control, see ApplyLiveStatusLines).   (2026-11-28)
 ;   NEW   Self-Test: the Diagnostic Report (Ctrl+Alt+H) is now a window with a "Run Self-Test" button that checks modules, settings, monitors, dim overlays, desktop icons and cursor hiding and shows PASS / FAIL for each (self-test; see scripts\SelfTest.ahk).   (2026-11-29)
 ;   FIX   Never Dim apps no longer stop the idle desktop-icon / cursor hide (never-dim-hide, IdleEngine.ahk). Live Status now names the app that is keeping the screen awake (e.g. "Never dim: brave.exe (running)") instead of listing every window.   (2026-11-29)
+;   FIX   Monitors 2+ never auto-dimmed (or showed the Gentle heads-up) while Monitor 1 was in a manual blackout (blackout-fix, IdleEngine.ahk: RunExtraAutoDim now also runs in the blackout branch).   (2026-11-30)
+;   NEW   Live Status shows the icon of the app named in the "Now:" text (live-icon).   (2026-11-30)
+;   CHANGE Live Status wording tidied for every monitor: shorter delay / state text, app shown without ".exe" and with its mode in brackets, one shared separator (live-tidy).   (2026-11-30)
+;   CHANGE Live Status is now an aligned grid (Now / State on the left, Dims after / Dims in on the right) with muted labels; the countdown shows only while one runs; app paths are cached (live-grid).   (2026-11-30)
+;   FIX   Gentle dim now also works while a competitive game is running minimized / on the desktop (gentle-game-fix, IdleEngine.ahk: it was skipped whenever the game process existed). Live Status shows "· gentle" after the delay when it is on, and "Gentle dim" as the state during the heads-up (live-gentle).   (2026-12-01)
+;   NEW   Live Status text eases in with a short fade when it changes (live-fade, LIVE_FADE_MS; 0 turns it off); refresh slows to 300 ms while Settings is not the active window (LIVE_STATUS_BG_MS).   (2026-11-30)
+;   NEW   Tray icon and tooltip show the dim state: Active, Gentle dim, Dimmed, Paused, Never dim. Hover the icon for the live countdown to the next dim (tray-state; the countdown is only worked out while the pointer is on the icon).   (2026-12-01)
+;   NEW   Screen share / live stream detection: while an app is capturing the screen (Discord Go Live, Teams, Zoom, OBS, ...) the screens stay awake. Live Status and the tray tooltip show e.g. "Never dim: Discord (screen share)". Checkbox in Never Dim Apps (share-never-dim; NeverDim.ahk CheckShare, WindowContext.ahk IsExcludedProcessRunning).   (2026-12-01)
 ; ------------------------------------------------------------------------------
 ; BUILD smooth-2   (2026-11-28)   Settings window stutters while it is dragged
 ;   FIX   Dragging the Settings window runs on the script's own thread, so every timer that fired during the drag delayed it.
@@ -131,7 +144,7 @@ BrowserPreviewFadeMs := 350
 ; ==============================================================================
 ; [1] MONITOR 1 (PRIMARY DISPLAY) & INTERFACE
 ; ==============================================================================
-Primary_Auto_Enabled          := true        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
+Primary_Auto_Enabled          := false        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
 OLED_HDR_SDR_Mode_Enabled     := true        ; [true / false] true = Separate HDR & SDR profiles, false = Unified profile
 Active_HDR_Mode               := false        ; [true / false] Tracks / sets Monitor 1 HDR vs SDR display output state
 Comp_Game_Auto_SDR_Enabled    := true        ; [true / false] Switch Monitor 1 to SDR when a competitive game starts
@@ -141,15 +154,15 @@ Primary_Fade_Ms               := 757        ; [Milliseconds] Smooth fade speed f
 
 ; --- Display Care, Sounds, Theme & Debug Log ---
 UI_Dark_Mode                  := true        ; [true / false] true = Dark Mode, false = Light Mode
-Debug_Log_Enabled             := true        ; [true / false] Default OFF; write live state/context/HDR/dim telemetry to log file
+Debug_Log_Enabled             := false        ; [true / false] Default OFF; write live state/context/HDR/dim telemetry to log file
 Debug_Log_Path                := ""        ; [File path] Custom log file path (blank = logs\debug.log next to the app)
 Sound_Volume_Step             := 1        ; 0, 1, 2, 3 (4 click positions total)
-UI_Custom_Color               := ""        ; [Blank or RRGGBB hex] Custom background color for the menu / Settings UI (blank = plain Dark or Light mode)
+UI_Custom_Color               := "540300"        ; [Blank or RRGGBB hex] Custom background color for the menu / Settings UI (blank = plain Dark or Light mode)
 UI_Accent_Mode                := "custom"        ; ["windows" / "custom"] windows = follow the Windows accent color
-UI_Backdrop                   := "micaalt"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
-UI_Accent_Color               := "94488C"        ; [RRGGBB hex] used when UI_Accent_Mode is "custom"
-OLED_Refresh_Reminder_Enabled := true        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
-OLED_Refresh_Reminder_Days    := 8        ; [Days] Days part of reminder interval
+UI_Backdrop                   := "none"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
+UI_Accent_Color               := "00C4C4"        ; [RRGGBB hex] used when UI_Accent_Mode is "custom"
+OLED_Refresh_Reminder_Enabled := false        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
+OLED_Refresh_Reminder_Days    := 7        ; [Days] Days part of reminder interval
 OLED_Refresh_Reminder_Hours   := 0        ; [Hours] Hours part of reminder interval
 OLED_Refresh_Reminder_Minutes := 0        ; [Minutes 0-59] Minutes part of reminder interval
 OLED_Refresh_Popup_Monitor    := 2        ; [Monitor 1-5] Target monitor for pixel refresh popup (defaults to main monitor)
@@ -176,15 +189,15 @@ Primary_HDR_Paused_Sec        := 10        ; [Seconds] Monitor 1 idle delay when
 ; [2] ADDITIONAL MONITORS (PER-MONITOR DELAYS, DIM LEVELS & HDR PROFILES)
 ; ==============================================================================
 ; --- Monitor 2 ---
-Extra_Auto_Enabled            := true        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
+Extra_Auto_Enabled            := false        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
 Extra_HDR_SDR_Mode_Enabled    := false        ; [true / false] true = Separate HDR & SDR profiles (when HDR supported), false = Unified
 Extra_Comp_Game_Auto_SDR      := false        ; [true / false] Switch Monitor 2 to SDR when a competitive game starts
 Extra_Dim_Percent             := 73        ; [Percent 0-100] Monitor 2 SDR / Unified dim level (100 = pure #000000 blackout)
 Extra_HDR_Dim_Percent         := 73        ; [Percent 0-100] Monitor 2 HDR dim level (100 = pure #000000 blackout)
 Extra_Fade_Ms                 := 653        ; [Milliseconds] Smooth fade speed for Monitor 2 (0 = instant)
-Extra_SDR_Desktop_Sec         := 20        ; [Seconds] Monitor 2 SDR idle delay on Desktop
+Extra_SDR_Desktop_Sec         := 15        ; [Seconds] Monitor 2 SDR idle delay on Desktop
 Extra_SDR_Normal_Sec          := 13        ; [Seconds] Monitor 2 SDR idle delay in Standard Games
-Extra_SDR_Comp_Sec            := 5        ; [Seconds] Monitor 2 SDR idle delay in Competitive Games
+Extra_SDR_Comp_Sec            := 8        ; [Seconds] Monitor 2 SDR idle delay in Competitive Games
 Extra_SDR_Paused_Sec          := 10        ; [Seconds] Monitor 2 SDR idle delay when a Video is PAUSED
 Extra_HDR_Desktop_Sec         := 15        ; [Seconds] Monitor 2 HDR idle delay on Desktop in HDR
 Extra_HDR_Normal_Sec          := 5        ; [Seconds] Monitor 2 HDR idle delay in Standard Games in HDR
@@ -193,7 +206,7 @@ Extra_HDR_Paused_Sec          := 10        ; [Seconds] Monitor 2 HDR idle delay 
 Extra_Game_Carryover_Enabled  := true        ; [true / false] true = Monitors 2-5 use their Game delays while a game runs on ANOTHER monitor (their Live Status says so); false = every monitor only uses its own window
 
 ; --- Monitor 3 ---
-Mon3_Auto_Enabled             := true        
+Mon3_Auto_Enabled             := false        
 Mon3_HDR_SDR_Mode_Enabled     := false        
 Mon3_Comp_Game_Auto_SDR       := false        
 Mon3_Dim_Percent              := 73        
@@ -209,7 +222,7 @@ Mon3_HDR_Comp_Sec             := 5
 Mon3_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 4 ---
-Mon4_Auto_Enabled             := true        
+Mon4_Auto_Enabled             := false        
 Mon4_HDR_SDR_Mode_Enabled     := false        
 Mon4_Comp_Game_Auto_SDR       := false        
 Mon4_Dim_Percent              := 73        
@@ -225,7 +238,7 @@ Mon4_HDR_Comp_Sec             := 5
 Mon4_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 5 ---
-Mon5_Auto_Enabled             := true        
+Mon5_Auto_Enabled             := false        
 Mon5_HDR_SDR_Mode_Enabled     := false        
 Mon5_Comp_Game_Auto_SDR       := false        
 Mon5_Dim_Percent              := 73        
@@ -243,12 +256,12 @@ Mon5_HDR_Paused_Sec           := 10
 ; ==============================================================================
 ; [3] DESKTOP ICONS, CURSOR & STARTUP
 ; ==============================================================================
-Desktop_Hide_Enabled          := true        ; [true / false] Hide desktop icons on idle
-Cursor_Hide_Enabled           := true        ; [true / false] Hide the mouse cursor on idle
-Desktop_Idle_Sec              := 2        ; [Seconds] Idle delay before hiding cursor & fading desktop icons
+Desktop_Hide_Enabled          := false        ; [true / false] Hide desktop icons on idle
+Cursor_Hide_Enabled           := false        ; [true / false] Hide the mouse cursor on idle
+Desktop_Idle_Sec              := 3        ; [Seconds] Idle delay before hiding cursor & fading desktop icons
 Icon_Fade_Ms                  := 892        ; [Milliseconds] Smooth fade speed for desktop icons (0 = instant)
-Start_With_Windows            := true        ; [true / false] Launch automatically when signing in to Windows
-Start_Minimized               := true        ; [true / false] Start silently in the system tray without opening Settings
+Start_With_Windows            := false        ; [true / false] Launch automatically when signing in to Windows
+Start_Minimized               := false        ; [true / false] Start silently in the system tray without opening Settings
 
 ; ==============================================================================
 ; [4] COMPETITIVE GAMES & NEVER-DIM EXCLUSIONS LIST
@@ -273,6 +286,7 @@ Mon5_Hotkey                   := ""        ; [AHK Hotkey] Toggle Dim / Blackout 
 Util_CursorRestore_Hotkey     := ""        ; [AHK Hotkey] Custom Restore Cursor shortcut (blank = Left Ctrl+Left Alt+C)
 Util_Diagnostics_Hotkey       := ""        ; [AHK Hotkey] Custom Diagnostic Report shortcut (blank = Left Ctrl+Left Alt+H)
 Util_DevReload_Hotkey         := ""        ; [AHK Hotkey] Custom Reload Script shortcut (blank = Left Ctrl+Left Alt+R)
+Util_Peek_Hotkey              := ""        ; [AHK Hotkey] Peek: HOLD to undim every screen, release to dim again at once (blank = off)
 UtilityHkCtrls                := Map()
 
 ; ==============================================================================
@@ -346,7 +360,7 @@ Default_Browser_Processes      := Browser_Processes.Clone()
 ; ==============================================================================
 ; 1. CONSTANTS & DERIVED RUNTIME VALUES
 ; ==============================================================================
-APP_VERSION           := "2.1.3"
+APP_VERSION           := "2.2.0"
 BUILD_ID              := "browser-1"   ; dev build name, keep in step with the newest @CHANGELOG entry
 MAX_MONITORS          := 8
 ExtraDynamicMonCfg    := Map()
@@ -394,6 +408,9 @@ Extra_Dim_Alpha       := Round(Max(0, Min(100, Extra_Dim_Percent)) * 2.55)
 Extra_HDR_Dim_Alpha   := Round(Max(0, Min(100, Extra_HDR_Dim_Percent)) * 2.55)
 Comp_Game_Processes   := []
 Excluded_Processes    := []
+Never_Dim_On_Share    := true    ; [share-never-dim] an app that is sharing the screen / live streaming counts as a Never Dim app (checkbox in Never Dim Apps, saved to settings.ini)
+try Never_Dim_On_Share := (IniRead(IniPath, "NeverDim", "OnShare", "1") != "0")
+Share_Fullscreen_Apps := "discord.exe, discordptb.exe, discordcanary.exe, vesktop.exe, root.exe, teams.exe, ms-teams.exe, zoom.exe, ciscocollabhost.exe, slack.exe, skype.exe, obs64.exe, parsec.exe, anydesk.exe, teamviewer.exe"    ; [share-fullscreen] while one of these is FULLSCREEN the screens stay awake (needs the Never dim during screen share checkbox); add your own .exe names, comma separated
 TrayMenuItems         := []
 RegisteredHotkeysList := []
 MANUAL_WAKE_GRACE_MS  := 750     ; Post-toggle grace window before a manual dim can be woken by activity
@@ -405,6 +422,7 @@ PRIMARY_REDIM_MS      := 1500    ; Minimum time after a wake before Monitor 1 ma
 WAKE_FADE_MS          := 120     ; [wake-fast] Waking fades back in at most this long (dimming keeps the slower Fade Speed you set)
 DONATE_URL            := "https://ko-fi.com/dxrksin"    ; [donate] Ko-fi page opened by the Support button in Help / About (change to your own page)
 BUGREPORT_URL         := "https://github.com/dxrksin/OLED-Engine/issues/new/choose"    ; [bugs] GitHub issues page opened by the Report a Bug button in Help / About
+FEATUREREQ_URL        := "https://github.com/dxrksin/OLED-Engine/issues/new/choose"    ; [features] same issue template picker as the bug button; the Submit a Feature button in Help / About opens it (pick "Feature request" there)
 GENTLE_LEAD_MS        := 4000    ; [gentle] How long before a full auto-dim the Gentle pre-dim starts (never more than half the idle delay)
 GENTLE_LEVEL          := 0.45    ; [gentle] The pre-dim drops to this share of the monitor's dim level
 DISPLAY_SETTLE_MS     := 1500    ; Settle window after a display / HDR topology change
@@ -458,6 +476,9 @@ Wake_Sound_Name          := NormalizeSoundName(Wake_Sound_Name)
 ; 2. RUNTIME STATE, CARE, STATS, OVERLAYS & TIMERS
 ; ==============================================================================
 isAutomationPaused                 := false
+isPeekActive                       := false    ; [peek] true while the Peek key is held
+peekSavedPrimary                   := 0        ; [peek] Monitor 1 overlay target before the peek
+peekSavedExtra                     := 0        ; [peek] Monitor 2-5 overlay target before the peek
 isSessionLocked                    := false
 scriptStartTick                    := A_TickCount
 lastDebugStateSig                  := ""
@@ -556,8 +577,10 @@ cachedHdrState                     := QueryWindowsPrimaryHdrState()
 Active_HDR_Mode                    := cachedHdrState
 lastHdrCheckTick                   := A_TickCount
 isTogglingHdr                      := false
-wasCompGameRunning                 := false
+wwasCompGameRunning                 := false
 switchedToSdrForCompGame           := false
+wasCompGameForDebug                := false
+DebugLogChkCtrl                    := ""
 cachedCompRunning                  := false
 lastCompCheckTick                  := 0
 cachedExcludedRunning              := false
@@ -579,10 +602,14 @@ HdrSwitchMap                       := Map()
 CareUiRefs                         := Map()
 StatsPromptGui                     := ""
 StatsTimerActive                   := false
+StatsTabRefs                        := ""       ; Settings > Stats tab labels refreshed by StatsTabLiveTick (live while that tab is on screen)
 
 HoverTipMap                        := Map()
 GroupTitleTips                     := []
 LiveStatusRefs                     := []        ; Live Status boxes on the Monitor tabs (refreshed once a second while Settings is open)
+LiveFadeMap                         := Map()     ; hwnd of a Live Status text that is fading in -> its current visibility 0..1 (read by OnCtlColor)
+LiveFadeStart                       := Map()     ; hwnd -> tick the fade started
+LiveMutedMap                        := Map()     ; hwnd of a Live Status label -> true (painted muted by OnCtlColor)
 LiveCountdownRedMap                := Map()     ; hwnd of a Live Status countdown ("12 s") -> true while it is 3 s or less (painted red by OnCtlColor)
 lastHoveredKey                     := ""
 dragTraySourceRow                  := 0
@@ -620,6 +647,10 @@ if safeStart
 RefreshThemeColors()                ; builds the Dark / Light / custom-color palette used by every window
 
 currentTrayBadgeState              := -1
+trayHoverActive                    := false    ; [tray-state] the pointer is on the tray icon (set by the hover message, cleared by TrayStateWatch)
+trayHoverTick                      := 0
+trayTipStale                       := false    ; [tray-state] the shell shows a hover tooltip that SetTrayTip's cache does not know about
+currentTrayDimState                := -1    ; [tray-state] 0 Active, 1 Gentle dim, 2 Dimmed, 3 Paused, 4 Never dim
 hActiveTrayIcon                    := 0
 hMenuAlertIcon                     := 0
 hMinimalMonitorIcon                := CreateMinimalistMonitorIcon(0)
@@ -661,6 +692,7 @@ OnMessage(0x002C, TrayOdMeasure)           ; WM_MEASUREITEM  (tray menu rows dra
 OnMessage(0x002B, TrayOdDraw)              ; WM_DRAWITEM
 OnMessage(0x0404, OnTrayIconMsg)        ; tray icon clicks (refreshes the Presets submenu right before the menu opens)
 OnMessage(0x0232, OnSettingsExitSizeMove)   ; WM_EXITSIZEMOVE: re-apply the backdrop after the Settings window moved to another monitor
+OnMessage(0x0231, OnSettingsEnterSizeMove)  ; WM_ENTERSIZEMOVE: remember the Settings window is being dragged (backdrop swap waits for the drop)
 OnMessage(0x02E0, OnSettingsDpiChanged)     ; WM_DPICHANGED: the window landed on a monitor with another scale
 OnMessage(0x0047, OnSettingsPosChanged)     ; WM_WINDOWPOSCHANGED: switch the Settings window style mid-drag when it reaches another monitor
 OnMessage(0x0202, OnLeftButtonUp)
@@ -690,6 +722,7 @@ OnExit(CleanupOnExit)
 InitUpdater()
 DebugLogEvent("================ OLED Engine started (build " BUILD_ID ") ================")
 DebugLogEvent("Monitors detected: " GetDetectedMonitorCount() " | Monitor 1 is in " (QueryWindowsPrimaryHdrState() ? "HDR" : "SDR") " mode | Auto-dim Monitor 1: " OnOff(Primary_Auto_Enabled) ", other monitors: " OnOff(Extra_Auto_Enabled))
+StartGameDebugLogWatcher()    ; [game-debug-off] turns the debug log off once when a game launches (scripts\Logging.ahk)
 
 ApplyMenuTheme(UI_Dark_Mode)
 ApplyTrayMenuColor()
@@ -698,6 +731,7 @@ UpdateTrayRefreshVisuals(true)
 SetupTrayMenu()
 SetTimer(CheckIdleActivity, 120)
 SetTimer(TickOledCare, 1000)
+SetTimer(TrayStateWatch, 1000)    ; [tray-state]
 SetTimer(CheckStartupOledRefreshReminder, -800)
 
 if !(Start_Minimized && HasStartupArg()) {
@@ -749,6 +783,7 @@ if !(Start_Minimized && HasStartupArg()) {
 #Include %A_ScriptDir%\scripts\LongIdle.ahk
 #Include %A_ScriptDir%\scripts\BrowserDimmer.ahk
 #Include %A_ScriptDir%\scripts\Hotkeys.ahk
+#Include %A_ScriptDir%\scripts\SettingsPortability.ahk
 
 ; ==============================================================================
 ; GUI -> SCRIPT MAP   (where to look when you want to change what a tab / tray item DOES)
@@ -798,7 +833,7 @@ BrowseDebugLogPath(edtPathCtrl) {
 ; ==============================================================================
 ; 3. STARTUP REGISTRY, MONITOR ICON, ACCENT COLOR, DETECTION & HOTKEYS
 ; ==============================================================================
-CreateMinimalistMonitorIcon(badgeState := 0) {
+CreateMinimalistMonitorIcon(badgeState := 0, dimState := 0) {    ; [tray-state] dimState: 0 Active, 1 Gentle dim (half-dark screen + light-blue dot), 2 Dimmed (dark screen + blue dot), 3 Paused (grey dot with bars), 4 Never dim (green dot); the dot sits top right, the pixel-refresh dot bottom right
     w := 32
     h := 32
     bi := Buffer(40, 0)
@@ -825,11 +860,13 @@ CreateMinimalistMonitorIcon(badgeState := 0) {
     accB := (accentBgr >> 16) & 0xFF
 
     bezelCol  := 0xFFF2F4F8
-    screenCol := (0xFF << 24) | (Max(18, accR // 3) << 16) | (Max(22, accG // 3) << 8) | Max(28, accB // 3)
-    glowCol   := (0xFF << 24) | (accR << 16) | (accG << 8) | accB
+    dimDiv    := (dimState = 2) ? 12 : ((dimState = 1) ? 2 : 1)
+    screenCol := (0xFF << 24) | ((Max(18, accR // 3) // dimDiv) << 16) | ((Max(22, accG // 3) // dimDiv) << 8) | (Max(28, accB // 3) // dimDiv)
+    glowCol   := (0xFF << 24) | ((accR // dimDiv) << 16) | ((accG // dimDiv) << 8) | (accB // dimDiv)
     standCol  := 0xFFD8DEE9
     badgeFill := (badgeState = 2) ? 0xFFFF3B30 : 0xFFFFD60A
     badgeRing := 0xFF141414
+    dimBadgeFill := (dimState = 1) ? 0xFF5AC8FA : ((dimState = 2) ? 0xFF0A84FF : ((dimState = 3) ? 0xFF8E8E93 : 0xFF30D158))
 
     Loop h {
         y := A_Index - 1
@@ -858,11 +895,23 @@ CreateMinimalistMonitorIcon(badgeState := 0) {
             }
 
             if (badgeState > 0) {
-                dx := x - 24
+                dx := x - 23
                 dy := y - 24
                 distSq := (dx * dx) + (dy * dy)
-                if (distSq <= 36) {
-                    col := (distSq >= 25) ? badgeRing : badgeFill
+                if (distSq <= 64) {    ; [tray-state] bigger dot (radius 8, was 6)
+                    col := (distSq >= 49) ? badgeRing : badgeFill
+                }
+            }
+
+            if (dimState > 0) {    ; [tray-state] dim-state dot, top right
+                dx := x - 23
+                dy := y - 8
+                distSq := (dx * dx) + (dy * dy)
+                if (distSq <= 64) {
+                    col := (distSq >= 49) ? badgeRing : dimBadgeFill
+                    if (dimState = 3 && distSq < 49 && y >= 4 && y <= 11 && ((x >= 20 && x <= 21) || (x >= 25 && x <= 26))) {
+                        col := 0xFFFFFFFF
+                    }
                 }
             }
 
@@ -932,15 +981,18 @@ CreateStatusCircleIcon(badgeState := 1) {
 }
 
 UpdateTrayRefreshVisuals(force := false) {
-    global currentTrayBadgeState, hActiveTrayIcon, hMinimalMonitorIcon, oledActiveMsSinceRefresh, isAutomationPaused
+    global currentTrayBadgeState, currentTrayDimState, hActiveTrayIcon, hMinimalMonitorIcon, oledActiveMsSinceRefresh, trayHoverActive
     st := GetOledRefreshStatus()
-    stateChanged := (st.state != currentTrayBadgeState)
+    dimState := GetTrayDimState()    ; [tray-state]
+    badgeChanged := (st.state != currentTrayBadgeState)
+    stateChanged := (force || badgeChanged || dimState != currentTrayDimState)
 
-    if (force || stateChanged) {
+    if stateChanged {
         currentTrayBadgeState := st.state
+        currentTrayDimState := dimState
         applied := false
         try {
-            newIcon := (st.state = 0) ? hMinimalMonitorIcon : CreateMinimalistMonitorIcon(st.state)
+            newIcon := (st.state = 0 && dimState = 0) ? hMinimalMonitorIcon : CreateMinimalistMonitorIcon(st.state, dimState)
             if newIcon {
                 TraySetIcon("HICON:" newIcon)
                 if (hActiveTrayIcon && hActiveTrayIcon != hMinimalMonitorIcon) {
@@ -962,24 +1014,203 @@ UpdateTrayRefreshVisuals(force := false) {
                 }
             }
         }
-        SetupTrayMenu()
-        UpdateOledCareAlertUi()
+        if (force || badgeChanged) {    ; [tray-state] a dim-state change alone does not rebuild the menu (dim / wake already do)
+            SetupTrayMenu()
+            UpdateOledCareAlertUi()
+        }
     }
+    ; [tray-state] While the pointer is on the icon TrayHoverStep owns the tooltip (live countdown); a real state change still updates it.
+    ; Otherwise the plain text is kept, and comes back once the pointer leaves.
+    if (!trayHoverActive || stateChanged) {
+        SetTrayTip(BuildTrayTip(st, dimState, trayHoverActive))
+    }
+}
 
+; [tray-state] Dim state of the whole engine, from flags that already exist (no window scan, safe to call every second).
+; 0 Active, 1 Gentle dim, 2 Dimmed (any monitor, idle or manual, blackout included), 3 Paused, 4 Never dim
+GetTrayDimState() {
+    global isAutomationPaused, isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed, isAutoExtraDimmed, isManualExtraDimOn
+    global manualExtraMonSet, extraMonDimmedSet, primaryPreDimAlpha, extraMonPreDimSet
     if isAutomationPaused {
-        newTip := "OLED Engine — DIMMING PAUSED"
-    } else if (st.state = 2) {
-        newTip := "OLED Engine — PIXEL REFRESH DUE (Overdue by " FormatDuration(st.overdueMs, false) ")"
-    } else if (st.state = 1) {
-        newTip := "OLED Engine — Pixel refresh due soon (" FormatDuration(st.remainingMs, false) " left)"
-    } else {
-        newTip := "OLED Engine"
+        return 3
     }
-    ; [perf-1] only touch the tray icon when the text really changed
+    if (isManualBlackoutOn || isManualPrimaryDimOn || isAutoPrimaryDimmed || isAutoExtraDimmed || isManualExtraDimOn
+        || manualExtraMonSet.Count > 0 || extraMonDimmedSet.Count > 0) {
+        return 2
+    }
+    neverDim := false
+    try neverDim := IsExcludedProcessRunning()
+    if neverDim {
+        return 4
+    }
+    if (primaryPreDimAlpha > 0 || extraMonPreDimSet.Count > 0) {
+        return 1
+    }
+    return 0
+}
+
+; [tray-state] Seconds until the soonest auto dim over all monitors, -1 when none is counting down.
+; Uses the Live Status numbers, so it is only called while the pointer is on the tray icon.
+TrayNextDimSeconds() {
+    best := -1
+    try {
+        priIdx := MonitorGetPrimary()
+        Loop GetDetectedMonitorCount() {
+            c := GetLiveStatusParts(A_Index, A_Index = priIdx).countdown
+            if (c >= 0 && (best < 0 || c < best)) {
+                best := c
+            }
+        }
+    }
+    return best
+}
+
+; [tray-state] Which monitors are dimmed right now, e.g. "Monitor 1, 3" (flags only, no scan)
+TrayDimmedMonitorsText() {
+    global isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed, isAutoExtraDimmed, isManualExtraDimOn, manualExtraMonSet, extraMonDimmedSet
+    mons := Map()
+    if (isManualBlackoutOn || isManualPrimaryDimOn || isAutoPrimaryDimmed) {
+        mons[MonitorGetPrimary()] := true
+    }
+    for m, _ in extraMonDimmedSet {
+        mons[m] := true
+    }
+    for m, _ in manualExtraMonSet {
+        mons[m] := true
+    }
+    if (isManualExtraDimOn || (isAutoExtraDimmed && extraMonDimmedSet.Count = 0)) {
+        priIdx := MonitorGetPrimary()
+        Loop GetDetectedMonitorCount() {
+            if (A_Index != priIdx) {
+                mons[A_Index] := true
+            }
+        }
+    }
+    list := ""
+    Loop GetDetectedMonitorCount() {
+        if mons.Has(A_Index) {
+            list .= (list = "" ? "" : ", ") A_Index
+        }
+    }
+    return list = "" ? "screen" : "Monitor " list
+}
+
+BuildTrayTip(st, dimState, withCountdown := false) {
+    global pauseResumeAtTick
+    if (dimState = 1) {
+        line := "Gentle dim"
+    } else if (dimState = 2) {
+        line := "Dimmed: " TrayDimmedMonitorsText()
+    } else if (dimState = 3) {
+        line := "Dimming paused"
+        if (withCountdown && pauseResumeAtTick > 0) {
+            line .= " · resumes in " Max(1, Ceil((pauseResumeAtTick - A_TickCount) / 60000)) " min"
+        }
+    } else if (dimState = 4) {
+        line := "Never dim"
+        why := PresetNeverDimActive() ? "preset active" : NeverDim.Why
+        if (why != "") {
+            line .= ": " why
+        }
+    } else {
+        line := "Active"
+    }
+    if (withCountdown && (dimState = 0 || dimState = 1)) {
+        sec := TrayNextDimSeconds()
+        if (sec >= 0) {
+            line .= " · dims in " (sec >= 60 ? Format("{}:{:02d}", sec // 60, Mod(sec, 60)) : sec " s")
+        }
+    }
+    tip := "OLED Engine — " line
+    if (st.state = 2) {
+        tip .= "`nPixel refresh DUE (overdue by " FormatDuration(st.overdueMs, false) ")"
+    } else if (st.state = 1) {
+        tip .= "`nPixel refresh due soon (" FormatDuration(st.remainingMs, false) " left)"
+    }
+    return SubStr(tip, 1, 127)    ; the tray tooltip holds 127 characters
+}
+
+; [perf-1] only touch the tray icon when the text really changed
+SetTrayTip(tip) {
+    global trayHoverActive, trayTipStale
     static lastTip := ""
-    if (newTip != lastTip) {
-        lastTip := newTip
-        A_IconTip := newTip
+    if trayHoverActive {    ; [tray-state] tooltip is on screen: change only its text, in place
+        if TrayPushTip(tip) {
+            return
+        }
+    }
+    if (tip != lastTip || trayTipStale) {
+        lastTip := tip
+        trayTipStale := false
+        A_IconTip := tip
+    }
+}
+
+; [tray-state] Changes ONLY the tooltip text of the tray icon (NIM_MODIFY with NIF_TIP). A_IconTip also re-sends the icon and
+; callback, which makes a tooltip that is on screen blink. Returns false when Windows refuses, then A_IconTip is used instead.
+TrayPushTip(tip) {
+    static nid := Buffer(A_PtrSize = 8 ? 976 : 956, 0), lastPushed := ""
+    if (tip = lastPushed) {
+        return true
+    }
+    NumPut("UInt", nid.Size, nid, 0)
+    NumPut("Ptr", A_ScriptHwnd, nid, A_PtrSize)
+    NumPut("UInt", 0x404, nid, A_PtrSize * 2)       ; the tray icon's id (AHK uses its notify message number)
+    NumPut("UInt", 0x4, nid, A_PtrSize * 2 + 4)     ; NIF_TIP
+    StrPut(tip, nid.Ptr + (A_PtrSize = 8 ? 40 : 24), 127, "UTF-16")
+    if DllCall("shell32\Shell_NotifyIconW", "UInt", 1, "Ptr", nid.Ptr, "Int") {
+        lastPushed := tip
+        return true
+    }
+    return false
+}
+
+; [tray-state] Is the pointer on the tray icon right now? Falls back to "moved over it within the last 4 s" if Windows can't say.
+TrayPointerOnIcon() {
+    global trayHoverTick
+    static nii := Buffer(A_PtrSize = 8 ? 40 : 28, 0), rc := Buffer(16, 0), pt := Buffer(8, 0)
+    NumPut("UInt", nii.Size, nii, 0)
+    NumPut("Ptr", A_ScriptHwnd, nii, A_PtrSize)
+    NumPut("UInt", 0x404, nii, A_PtrSize * 2)
+    if (DllCall("shell32\Shell_NotifyIconGetRect", "Ptr", nii.Ptr, "Ptr", rc.Ptr, "Int") != 0
+        || !DllCall("GetCursorPos", "Ptr", pt.Ptr)) {
+        return (A_TickCount - trayHoverTick) < 4000
+    }
+    x := NumGet(pt, 0, "Int")
+    y := NumGet(pt, 4, "Int")
+    return (x >= NumGet(rc, 0, "Int") - 2 && x < NumGet(rc, 8, "Int") + 2 && y >= NumGet(rc, 4, "Int") - 2 && y < NumGet(rc, 12, "Int") + 2)
+}
+
+; Pointer over the tray icon (OnTrayIconMsg, fires on every pointer move): start the live tooltip. The text is written before
+; Windows shows it, then refreshed once a second by TrayHoverStep, only while the pointer stays on the icon.
+TrayHoverTip() {
+    global trayHoverActive, trayHoverTick, trayTipStale
+    trayHoverTick := A_TickCount
+    if trayHoverActive {
+        return
+    }
+    trayHoverActive := true
+    trayTipStale := true
+    SetTimer(TrayHoverStep, 1000)
+    try SetTrayTip(BuildTrayTip(GetOledRefreshStatus(), GetTrayDimState(), true))
+}
+
+TrayHoverStep() {
+    global trayHoverActive
+    if (trayHoverActive && TrayPointerOnIcon()) {
+        try SetTrayTip(BuildTrayTip(GetOledRefreshStatus(), GetTrayDimState(), true))
+        return
+    }
+    SetTimer(TrayHoverStep, 0)
+    trayHoverActive := false
+    UpdateTrayRefreshVisuals()    ; plain tooltip back (the stale flag forces the write)
+}
+
+; Once a second: redraw the icon when the dim state really changed (Gentle dim has no other hook)
+TrayStateWatch() {
+    global currentTrayDimState
+    if (GetTrayDimState() != currentTrayDimState) {
+        UpdateTrayRefreshVisuals()
     }
 }
 
@@ -1564,6 +1795,7 @@ SyncLiveHdrIndicators(*) {
             cachedHdrState := mInfo.enabled
             Active_HDR_Mode := mInfo.enabled
             lastHdrCheckTick := A_TickCount
+BackdropCheckMonitorNow(SettingsGui.Hwnd, false)
         }
     }
 }
@@ -1601,10 +1833,17 @@ GetLiveStatusSnapshot() {
     return { hwnd: 0, class: "", exe: "", pid: 0, title: "", valid: false }
 }
 
-; Returns [line 1, line 2] for one monitor: what is detected + the delay in effect, and the current state.
-GetLiveStatusLines(monIdx, isPrimary) {
+; [live-tidy] The one separator used between the two halves of every Live Status line (the countdown prefix measures it too)
+LiveStatusSep() {
+    return "   |   "
+}
+
+; [live-grid] Returns the Live Status parts for one monitor as an object: now (activity + app), after (the idle delay or why it never dims),
+; state, countdown (seconds to the next dim, -1 for none) and icon (exe path of the app named in "now", "" for none).
+GetLiveStatusParts(monIdx, isPrimary) {
     global Primary_Auto_Enabled, isAutomationPaused, isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed, Debug_Log_Enabled
     global manualExtraMonSet, isManualExtraDimOn, extraMonDimmedSet, lastPrimaryActiveTick, lastExtraActiveTick, extraMonLastActiveTick
+    global primaryPreDimAlpha, extraMonPreDimSet
 
     ; Each monitor reports ITS OWN top window (never Monitor 1's / the foreground app's)
     info := GetMonitorContextInfo(monIdx)
@@ -1626,132 +1865,278 @@ GetLiveStatusLines(monIdx, isPrimary) {
     sec := isPrimary ? GetPrimaryTimeoutSeconds(ctx) : GetEffectiveExtraMonTimeoutSec(monIdx, ctx)
 
     if !autoOn {
-        delayTxt := "never (Auto dim is off)"
+        delayTxt := "never (auto dim off)"
     } else if (alpha <= 0) {
-        delayTxt := "never (Dim Level is 0%)"
+        delayTxt := "never (dim level 0%)"
     } else if (ctx = "movie_playing") {
-        delayTxt := "never while a video plays"
+        delayTxt := "never while video plays"
     } else if (sec <= 0) {
-        delayTxt := "never (delay is set to 0)"
+        delayTxt := "never (delay is 0)"
     } else {
-        delayTxt := sec " s without activity"
+        delayTxt := sec " s idle"
+        ; [live-gentle] Gentle dim is on for this monitor: say so, in the same " · " style as the rest of the box
+        if (GetGentleDim(monIdx) && (isPrimary || GetWakeMode(monIdx) != 2)) {
+            delayTxt .= " · gentle"
+        }
     }
 
     appTxt := ""
+    iconPath := ""    ; [live-icon] exe of the app shown in the "Now:" text, "" when no app is named
     if (info.carried = -1) {
-        appTxt := " (game running)"
+        appTxt := " · game running"
     } else if (info.carried > 0) {
-        appTxt := " (game on Monitor " info.carried ")"
+        appTxt := " · game on Monitor " info.carried
     } else if (ctx != "desktop" && IsObject(snap) && snap.exe != "") {
-        ; [live-mode] say how the window is shown: "Video playing (fullscreen, brave.exe)"
+        ; [live-mode] say how the window is shown: "Video playing · brave (fullscreen)"
         modeTxt := ""
         try {
             if IsWindowFullscreenOnMonitor(snap.hwnd, monIdx) {
-                modeTxt := "fullscreen, "
+                modeTxt := "fullscreen"
             } else if IsWindowMaximizedOnMonitor(snap.hwnd, monIdx) {
-                modeTxt := "maximized, "
+                modeTxt := "maximized"
             }
         }
-        appTxt := " (" modeTxt snap.exe ")"
+        appTxt := " · " RegExReplace(snap.exe, "i)\.exe$") (modeTxt != "" ? " (" modeTxt ")" : "")
+        iconPath := GetSnapExePath(snap)
     }
-    line1 := "Now: " FriendlyCtx(ctx) appTxt "    |    Dims after: " delayTxt
+    nowTxt := FriendlyCtx(ctx) appTxt
 
     if isAutomationPaused {
-        state := "Dimming is paused"
+        state := "Dimming paused"
         if (pauseResumeAtTick > 0) {
-            state .= "    |    Resumes in " Max(1, Ceil((pauseResumeAtTick - A_TickCount) / 60000)) " min"
+            state .= LiveStatusSep() "Resumes in " Max(1, Ceil((pauseResumeAtTick - A_TickCount) / 60000)) " min"
         }
     } else if IsExcludedProcessRunning() {
-        blocker := PresetNeverDimActive() ? "a Never Dim preset is active" : (NeverDim.Why != "" ? NeverDim.Why : "a Never Dim app")
+        blocker := PresetNeverDimActive() ? "preset active" : (NeverDim.Why != "" ? NeverDim.Why : "app running")
         state := "Never dim: " blocker
     } else if isPrimary {
-        state := isManualBlackoutOn ? "Blackout (manual)" : (isManualPrimaryDimOn ? "Dimmed (manual)" : (isAutoPrimaryDimmed ? "Dimmed (idle)" : "Active"))
+        state := isManualBlackoutOn ? "Blackout (manual)" : (isManualPrimaryDimOn ? "Dimmed (manual)" : (isAutoPrimaryDimmed ? "Dimmed (idle)" : (primaryPreDimAlpha > 0 ? "Gentle dim" : "Active")))
     } else {
-        state := (isManualExtraDimOn || manualExtraMonSet.Has(monIdx)) ? "Dimmed (manual)" : (extraMonDimmedSet.Has(monIdx) ? "Dimmed (idle)" : "Active")
+        state := (isManualExtraDimOn || manualExtraMonSet.Has(monIdx)) ? "Dimmed (manual)" : (extraMonDimmedSet.Has(monIdx) ? "Dimmed (idle)" : (extraMonPreDimSet.Has(monIdx) ? "Gentle dim" : "Active"))
     }
     ; Live countdown (only computed while Settings is open: this function is only called by the Live Status boxes)
     countdown := -1    ; seconds left, or -1 when there is no countdown; the box draws the number in its own control so it can turn red
-    if (state = "Active" && autoOn && alpha > 0 && ctx != "movie_playing" && sec > 0) {
+    if ((state = "Active" || state = "Gentle dim") && autoOn && alpha > 0 && ctx != "movie_playing" && sec > 0) {
         lastTick := isPrimary ? lastPrimaryActiveTick : (extraMonLastActiveTick.Has(monIdx) ? extraMonLastActiveTick[monIdx] : lastExtraActiveTick)
         remaining := Max(0, Ceil(sec - (A_TickCount - lastTick) / 1000))
-        state := "Active    |    Dims in " remaining " s"
         countdown := remaining
     }
-    return [line1, "State: " state, countdown]
+    return { now: nowTxt, after: delayTxt, state: state, countdown: countdown, icon: iconPath }
+}
+
+; Old two-line form of the same information (kept for anything else that still asks for it, e.g. diagnostics)
+GetLiveStatusLines(monIdx, isPrimary) {
+    p := GetLiveStatusParts(monIdx, isPrimary)
+    line2 := "State: " p.state (p.countdown >= 0 ? LiveStatusSep() "Dims in " p.countdown " s" : "")
+    return ["Now: " p.now LiveStatusSep() "Dims after: " p.after, line2, p.countdown, p.icon]
+}
+
+; [live-fade] Changes a Live Status text. When the text really changes, the new text eases in from the background colour
+; (OnCtlColor reads LiveFadeMap) instead of snapping. Not used for the first fill, for the off-mode message or for the countdown.
+SetLiveText(ctrl, txt, fade := true) {
+    global LiveFadeMap, LiveFadeStart, LIVE_FADE_MS, LIVE_FADE_START
+    if (ctrl.Text = txt) {
+        return
+    }
+    if (fade && LIVE_FADE_MS > 0 && ctrl.Text != "" && txt != "") {
+        LiveFadeMap[ctrl.Hwnd] := LIVE_FADE_START    ; set before the text changes, so the repaint already uses the starting colour
+        LiveFadeStart[ctrl.Hwnd] := A_TickCount
+        ctrl.Text := txt
+        SetTimer(StepLiveFade, 16)
+    } else {
+        ctrl.Text := txt
+    }
+}
+
+; Runs only while a fade is going (about 10 steps), then switches itself off. Time based, so a busy moment just skips frames.
+StepLiveFade() {
+    global LiveFadeMap, LiveFadeStart, LIVE_FADE_MS, LIVE_FADE_START
+    if IsWindowDragActive() {
+        return
+    }
+    now := A_TickCount
+    finished := []
+    for hwnd, startTick in LiveFadeStart {
+        p := Min(1.0, (now - startTick) / LIVE_FADE_MS)
+        eased := p * p * (3 - 2 * p)
+        LiveFadeMap[hwnd] := LIVE_FADE_START + ((1.0 - LIVE_FADE_START) * eased)
+        DllCall("InvalidateRect", "Ptr", hwnd, "Ptr", 0, "Int", 1)
+        if (p >= 1.0) {
+            finished.Push(hwnd)
+        }
+    }
+    for hwnd in finished {
+        LiveFadeStart.Delete(hwnd)
+        LiveFadeMap.Delete(hwnd)
+        DllCall("InvalidateRect", "Ptr", hwnd, "Ptr", 0, "Int", 1)
+    }
+    if (LiveFadeStart.Count = 0) {
+        SetTimer(StepLiveFade, 0)
+    }
 }
 
 AddLiveStatusBox(g, darkMode, monIdx, isPrimary, tabIdx) {
-    global SettingsLayout, LiveStatusRefs
+    global SettingsLayout, LiveStatusRefs, LiveMutedMap
     lay := SettingsLayout
     box := AddSectionBox(g, lay.bx, 538, lay.bw, 78, "Live Status", darkMode)
     RegisterGroupTitleTip(box, 110, "What OLED Engine is doing for this monitor right now, refreshed every second.`n`n"
-        . "Now: the activity it detects (Desktop, Video playing / paused, Game, Competitive game). While Settings is open it looks at the app behind this window.`n"
-        . "Dims after: the idle delay that applies to that activity.`n"
-        . "State: Active (with a live countdown to the next dim, shown in red for the last 3 seconds), Dimmed (idle or manual), Blackout, or why dimming is paused.")
-    t1 := g.AddText("x" lay.ix " y562 w" lay.iw " +0x100", "")
-    t2 := g.AddText("x" lay.ix " y586 w" lay.iw " +0x100", "")
-    StyleControlTheme(t1, darkMode)
-    StyleControlTheme(t2, darkMode)
-    ; The countdown seconds ("12 s") get their own small text that starts right after this prefix, so they can turn red at 3 s or less
-    prefix := "State: Active    |    Dims in "
-    prefixW := 0
-    try {
-        hdc := DllCall("GetDC", "Ptr", t2.Hwnd, "Ptr")
-        oldFont := DllCall("SelectObject", "Ptr", hdc, "Ptr", SendMessage(0x31, 0, 0, t2), "Ptr")    ; WM_GETFONT
-        sz := Buffer(8, 0)
-        DllCall("GetTextExtentPoint32W", "Ptr", hdc, "Str", prefix, "Int", StrLen(prefix), "Ptr", sz)
-        prefixW := NumGet(sz, 0, "Int") / (A_ScreenDPI / 96)    ; device pixels -> the GUI units used for x / w above
-        DllCall("SelectObject", "Ptr", hdc, "Ptr", oldFont)
-        DllCall("ReleaseDC", "Ptr", t2.Hwnd, "Ptr", hdc)
+        . "Now: the activity it detects (Desktop, Video playing / paused, Game, Competitive game), with the app and its icon. While Settings is open it looks at the app behind this window.`n"
+        . "Dims after: the idle time that applies to that activity (or why it never dims).`n"
+        . "State: Active, Gentle dim (the heads-up before a full dim), Dimmed (idle or manual), Blackout, or why dimming is paused.`n"
+        . "Dims in: the live countdown to the next dim, shown in red for the last 3 seconds.")
+    ; [live-grid] Two aligned columns. Left: Now / State. Right: Dims after / Dims in. Labels are muted, values are normal text.
+    leftW  := Round(lay.iw * 0.6)
+    lblW   := 44                      ; width of the "Now" / "State" label column
+    rx     := lay.ix + leftW          ; right column: label x
+    rvx    := rx + 72                 ; right column: value x
+    lvx    := lay.ix + lblW           ; left column: value x
+    lvW    := leftW - lblW - 12
+    rvW    := lay.ir - rvx
+    lblNow   := g.AddText("x" lay.ix " y562 w" (lblW - 4) " +0x100", "Now")
+    lblState := g.AddText("x" lay.ix " y586 w" (lblW - 4) " +0x100", "State")
+    lblAfter := g.AddText("x" rx " y562 w68 +0x100", "Dims after")
+    lblIn    := g.AddText("x" rx " y586 w68 +0x100 Hidden", "Dims in")
+    t1 := g.AddText("x" lvx " y562 w" lvW " +0x100 +0x4000", "")     ; Now (+0x4000 = trim with ... instead of overflowing)
+    t2 := g.AddText("x" lvx " y586 w" lvW " +0x100 +0x4000", "")     ; State
+    t4 := g.AddText("x" rvx " y562 w" rvW " +0x100 +0x4000", "")     ; Dims after
+    t3 := g.AddText("x" rvx " y586 w80 +0x100 Hidden", "")           ; Dims in (own control so the seconds can turn red at 3 s or less)
+    for c in [lblNow, lblState, lblAfter, lblIn, t1, t2, t3, t4] {
+        StyleControlTheme(c, darkMode)
     }
- pw := Round(prefixW)
-    pw := Round(prefixW)
-    t3 := g.AddText("x" (lay.ix + pw) " y586 w80 +0x100 Hidden", "")
-    StyleControlTheme(t3, darkMode)
-    ref := { t1: t1, t2: t2, t3: t3, prefix: prefix, prefixW: pw, fullW: lay.iw, t3shown: false, mon: monIdx, primary: isPrimary, tab: tabIdx }
+    for c in [lblNow, lblState, lblAfter, lblIn] {
+        LiveMutedMap[c.Hwnd] := true    ; painted in the muted theme colour by OnCtlColor
+    }
+    ; [live-icon] small app icon in front of the Now text (SS_ICON static; the icon itself is set with STM_SETIMAGE)
+    pic := g.AddText("x" lvx " y563 w16 h16 +0x3 Hidden", "")
+    ref := { t1: t1, t2: t2, t3: t3, t4: t4, lblNow: lblNow, lblState: lblState, lblAfter: lblAfter, lblIn: lblIn, pic: pic,
+             picShown: false, iconPath: "", iconW: 20, ix: lay.ix, fullW: lay.iw, lvx: lvx, lvW: lvW,
+             t3shown: false, offMode: false, mon: monIdx, primary: isPrimary, tab: tabIdx }
     LiveStatusRefs.Push(ref)
     try {
-        lines := AnyMonitorAutoEnabled() ? GetLiveStatusLines(monIdx, isPrimary) : LiveStatusOffLines()
+        lines := AnyMonitorAutoEnabled() ? GetLiveStatusParts(monIdx, isPrimary) : LiveStatusOffLines()
         ApplyLiveStatusLines(ref, lines)
     }
 }
 
-; Writes the two Live Status lines. While the dim countdown runs, line 2 is split: the fixed text in t2 and the seconds in t3,
-; and t3 is painted red (OnCtlColor, via LiveCountdownRedMap) once 3 s or less are left. Other states are one plain line in t2.
+; Writes the Live Status grid. "lines" is the object from GetLiveStatusParts, or the two plain sentences from LiveStatusOffLines (an Array),
+; which are shown full width without labels. The countdown ("Dims in") only shows while one runs; its seconds turn red at 3 s or less (LiveCountdownRedMap).
 ApplyLiveStatusLines(ref, lines) {
     global LiveCountdownRedMap
-    if (ref.t1.Text != lines[1]) {
-        ref.t1.Text := lines[1]
+    if (lines is Array) {
+        if !ref.offMode {
+            ref.offMode := true
+            for c in [ref.lblNow, ref.lblState, ref.lblAfter, ref.lblIn, ref.t3, ref.t4, ref.pic] {
+                c.Visible := false
+            }
+            ref.picShown := false
+            ref.iconPath := ""
+            ref.t3shown := false
+            LiveCountdownRedMap[ref.t3.Hwnd] := false
+            ref.t1.Move(ref.ix, , ref.fullW)
+            ref.t2.Move(ref.ix, , ref.fullW)
+        }
+        SetLiveText(ref.t1, lines[1], false)
+        SetLiveText(ref.t2, lines[2], false)
+        return
     }
-    secLeft := (lines.Length >= 3) ? lines[3] : -1
-    if (secLeft >= 0) {
-        if !ref.t3shown {
-            ref.t2.Move(, , ref.prefixW)
+    if ref.offMode {
+        ref.offMode := false
+        for c in [ref.lblNow, ref.lblState, ref.lblAfter, ref.t4] {
+            c.Visible := true
         }
-        if (ref.t2.Text != ref.prefix) {
-            ref.t2.Text := ref.prefix
+        ref.t1.Move(ref.lvx, , ref.lvW)
+        ref.t2.Move(ref.lvx, , ref.lvW)
+    }
+    ; [live-icon] icon of the app named in Now (the text shifts right to make room); hidden when there is none
+    hIcon := (lines.icon != "") ? GetExeIconHandle(lines.icon) : 0
+    if hIcon {
+        if (ref.iconPath != lines.icon) {
+            SendMessage(0x172, 1, hIcon, ref.pic)    ; STM_SETIMAGE, IMAGE_ICON (does not take ownership: the icon stays in the cache)
+            ref.iconPath := lines.icon
         }
-        LiveCountdownRedMap[ref.t3.Hwnd] := (secLeft <= 3)    ; set before the text changes, so the repaint already uses the right colour
-        numTxt := secLeft " s"
+        if !ref.picShown {
+            ref.t1.Move(ref.lvx + ref.iconW, , ref.lvW - ref.iconW)
+            ref.pic.Visible := true
+            ref.picShown := true
+        }
+    } else if ref.picShown {
+        ref.pic.Visible := false
+        ref.picShown := false
+        ref.iconPath := ""
+        ref.t1.Move(ref.lvx, , ref.lvW)
+    }
+    SetLiveText(ref.t1, lines.now)
+    SetLiveText(ref.t2, lines.state)
+    SetLiveText(ref.t4, lines.after)
+    if (lines.countdown >= 0) {
+        LiveCountdownRedMap[ref.t3.Hwnd] := (lines.countdown <= 3)    ; set before the text changes, so the repaint already uses the right colour
+        numTxt := lines.countdown " s"
         if (ref.t3.Text != numTxt) {
             ref.t3.Text := numTxt
         }
         if !ref.t3shown {
+            ref.lblIn.Visible := true
             ref.t3.Visible := true
             ref.t3shown := true
         }
-    } else {
-        if ref.t3shown {
-            ref.t3.Visible := false
-            ref.t3shown := false
-            ref.t2.Move(, , ref.fullW)
-        }
+    } else if ref.t3shown {
         LiveCountdownRedMap[ref.t3.Hwnd] := false
-        if (ref.t2.Text != lines[2]) {
-            ref.t2.Text := lines[2]
-        }
+        ref.lblIn.Visible := false
+        ref.t3.Visible := false
+        ref.t3shown := false
     }
 }
+; [live-icon] Full path of the exe behind a foreground-window snapshot ("" when Windows will not tell, e.g. some elevated apps)
+GetSnapExePath(snap) {
+    static pathCache := Map()    ; window + process id -> exe path, so Windows is not asked again every second
+    key := snap.hwnd "|" snap.pid
+    if pathCache.Has(key) {
+        return pathCache[key]
+    }
+    path := ""
+    try path := WinGetProcessPath("ahk_id " snap.hwnd)
+    if (path = "") {
+        try path := ProcessGetPath(snap.pid)
+    }
+    if (path != "") {
+        if (pathCache.Count > 128) {
+            pathCache := Map()
+        }
+        pathCache[key] := path
+    }
+    return path
+}
+
+; [live-icon] Small icon handle for an exe, cached per path (the handles live as long as the script, one per app ever shown)
+GetExeIconHandle(path) {
+    static cache := Map()
+    if (path = "") {
+        return 0
+    }
+    if cache.Has(path) {
+        return cache[path]
+    }
+    hSmall := 0
+    try {
+        hLarge := 0
+        DllCall("shell32\ExtractIconExW", "Str", path, "Int", 0, "Ptr*", &hLarge, "Ptr*", &hSmall, "UInt", 1, "UInt")
+        if hLarge {
+            DllCall("DestroyIcon", "Ptr", hLarge)
+        }
+    }
+    if !hSmall {    ; no icon resource in the exe: ask the shell (gives the generic app icon)
+        try {
+            sfi := Buffer(A_PtrSize + 8 + 520 + 160 + 8, 0)
+            DllCall("shell32\SHGetFileInfoW", "Str", path, "UInt", 0, "Ptr", sfi, "UInt", sfi.Size, "UInt", 0x101, "UPtr")    ; SHGFI_ICON | SHGFI_SMALLICON
+            hSmall := NumGet(sfi, 0, "Ptr")
+        }
+    }
+    if hSmall {
+        cache[path] := hSmall
+    }
+    return hSmall
+}
+
 ; True when at least one detected monitor has "Auto dim when idle" turned on
 AnyMonitorAutoEnabled() {
     global Primary_Auto_Enabled
@@ -1769,7 +2154,7 @@ AnyMonitorAutoEnabled() {
 
 ; What the Live Status boxes show while it is switched off
 LiveStatusOffLines() {
-    return ["Live Status is off", "Turn on Auto dim for at least one monitor to use it (saves CPU)."]
+    return ["Live Status is off", "Turn on auto dim on a monitor to use it (saves CPU)."]
 }
 
 ; [live-fast] The Live Status timer runs fast only while it can be seen. Hidden / minimized it just re-checks visibility once a
@@ -1792,7 +2177,7 @@ SyncLiveStatusBoxes(*) {
         return
     }
     global SettingsGui, SettingsTabsCtrl, LiveStatusRefs, LiveStatusFast, LiveStatusPeriodMs
-    global LIVE_STATUS_FAST_MS, LIVE_STATUS_TAB_MS, LIVE_STATUS_IDLE_MS
+    global LIVE_STATUS_FAST_MS, LIVE_STATUS_TAB_MS, LIVE_STATUS_IDLE_MS, LIVE_STATUS_BG_MS
     if (!IsObject(SettingsGui) || LiveStatusRefs.Length = 0) {
         StopLiveStatusTimer()
         return
@@ -1816,7 +2201,7 @@ SyncLiveStatusBoxes(*) {
         }
     }
     LiveStatusFast := (visible && onLiveTab)
-    wantMs := !visible ? LIVE_STATUS_IDLE_MS : (onLiveTab ? LIVE_STATUS_FAST_MS : LIVE_STATUS_TAB_MS)
+    wantMs := !visible ? LIVE_STATUS_IDLE_MS : (onLiveTab ? (WinActive("ahk_id " SettingsGui.Hwnd) ? LIVE_STATUS_FAST_MS : LIVE_STATUS_BG_MS) : LIVE_STATUS_TAB_MS)
     if (wantMs != LiveStatusPeriodMs) {
         LiveStatusPeriodMs := wantMs
         SetTimer(SyncLiveStatusBoxes, wantMs)
@@ -1838,7 +2223,7 @@ SyncLiveStatusBoxes(*) {
             continue
         }
         try {
-            lines := GetLiveStatusLines(ref.mon, ref.primary)
+            lines := GetLiveStatusParts(ref.mon, ref.primary)
             ApplyLiveStatusLines(ref, lines)
         }
     }
@@ -2451,7 +2836,7 @@ OnLvCustomDraw(lvCtrl, lParam) {
 
 OnCtlColor(wParam, lParam, msg, hwnd) {
     global UI_Dark_Mode, SettingsGui, StatsPromptGui, RefreshPromptGui, HdrSwitchMap, CareUiRefs
-    global themeBgBrush, themeSurfaceBrush, SectionTitleHwnds, ThemeAccentRgb, SettingsHintCtrl, LiveCountdownRedMap
+    global themeBgBrush, themeSurfaceBrush, SectionTitleHwnds, ThemeAccentRgb, SettingsHintCtrl, LiveCountdownRedMap, LiveMutedMap, LiveFadeMap
 
     isOurWindow := false
     if (IsObject(SettingsGui) && hwnd = SettingsGui.Hwnd) {
@@ -2488,6 +2873,12 @@ OnCtlColor(wParam, lParam, msg, hwnd) {
     isCtrlEnabled := lParam ? DllCall("IsWindowEnabled", "Ptr", lParam, "Int") : true
 
        textColor := isRedAlertText ? RgbToBgr(EnsureContrast(0xFF3B30, ThemeBgRgb, 3.0)) : RgbToBgr(isCtrlEnabled ? ThemeTextRgb : ThemeDisabledRgb)
+    if (lParam && LiveMutedMap.Has(lParam)) {    ; [live-grid] Live Status labels ("Now", "State", ...) in the muted colour
+        textColor := RgbToBgr(ThemeMutedRgb)
+    }
+    if (lParam && LiveFadeMap.Has(lParam)) {    ; [live-fade] new Live Status text easing in from the background colour
+        textColor := RgbToBgr(MixRgb(PaintBgRgb(), (LiveMutedMap.Has(lParam) ? ThemeMutedRgb : ThemeTextRgb), LiveFadeMap[lParam]))
+    }
     if (UI_Modern_Look && lParam && isCtrlEnabled && SectionTitleHwnds.Has(lParam)) {
         textColor := RgbToBgr(MixRgb(ThemeTextRgb, ThemeAccentRgb, 0.45))    ; accent-tinted section heading
     }
@@ -2958,8 +3349,12 @@ ApplyGuiTheme(guiObj, darkMode) {
     guiObj.SetFont("s9.5 c" Format("{:06X}", ThemeTextRgb), "Segoe UI")
     try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObj.Hwnd, "UInt", 20, "Int*", darkMode ? 1 : 0, "UInt", 4)
     if ThemeBackdropActive {
-        ; Mica / Mica Alt / Acrylic: extend the glass over the whole window and let Windows draw the material.
-        ; Everything the app paints in pure black (see PaintBgRgb) shows the material through.
+        ; In HDR mode, DWM drops GDI-drawn controls on extended glass surfaces, so use solid dark until back in SDR.
+        if QueryWindowsPrimaryHdrState() {
+            ApplyBackdropSolid(guiObj.Hwnd)
+            BackdropSetCachedMode(guiObj.Hwnd, "solid")
+            return
+        }
         backdropType := (UI_Backdrop = "mica") ? 2 : (UI_Backdrop = "acrylic") ? 3 : 4    ; DWMSBT_MAINWINDOW / TRANSIENTWINDOW / TABBEDWINDOW
         margins := Buffer(16, 0xFF)                                                      ; all four margins = -1 (sheet of glass)
         try DllCall("dwmapi\DwmExtendFrameIntoClientArea", "Ptr", guiObj.Hwnd, "Ptr", margins)
@@ -2967,6 +3362,7 @@ ApplyGuiTheme(guiObj, darkMode) {
         try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObj.Hwnd, "UInt", 35, "UInt*", 0xFFFFFFFE, "UInt", 4)    ; DWMWA_COLOR_NONE: no accent-coloured title bar when focused, the material shows through
         try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObj.Hwnd, "UInt", 36, "UInt*", RgbToBgr(ThemeTextRgb), "UInt", 4)
         try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObj.Hwnd, "UInt", 34, "UInt*", 0xFFFFFFFE, "UInt", 4)    ; DWMWA_COLOR_NONE: no accent-coloured border / line under the title bar, the material runs straight through
+        BackdropSetCachedMode(guiObj.Hwnd, "glass")
         return
     }
     ; Windows 11 only (silently ignored on Windows 10): title bar and border follow the theme
@@ -3033,29 +3429,64 @@ OnBackdropDropdownChange(ddl) {
 ; Mica / Mica Alt / Acrylic can fail to draw when the window lands on another monitor (different HDR mode, scale or graphics
 ; adapter). The app paints black on glass, so the window then turns see-through. After a move to another monitor, ask Windows
 ; to build the backdrop again for the new monitor.
-OnSettingsExitSizeMove(wParam, lParam, msg, hwnd) {
+OnSettingsEnterSizeMove(wParam, lParam, msg, hwnd) {
     global ThemeBackdropActive, SettingsGui
-    if (!ThemeBackdropActive || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
+    if (!IsSet(ThemeBackdropActive) || !ThemeBackdropActive || !IsSet(SettingsGui) || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
         return
     }
-    BackdropCheckMonitorNow(hwnd)    ; safety net: re-check once when the drag ends
+    BackdropDragMap()[hwnd] := true
+}
+
+OnSettingsExitSizeMove(wParam, lParam, msg, hwnd) {
+    global ThemeBackdropActive, SettingsGui
+    if (!IsSet(ThemeBackdropActive) || !ThemeBackdropActive || !IsSet(SettingsGui) || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
+        return
+    }
+    BackdropDragMap()[hwnd] := false
+    BackdropCheckMonitorNow(hwnd, true)    ; re-check once when the drag ends (also refreshes the cached monitor layout)
 }
 
 OnSettingsDpiChanged(wParam, lParam, msg, hwnd) {
     global ThemeBackdropActive, SettingsGui
-    if (!ThemeBackdropActive || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
+    if (!IsSet(ThemeBackdropActive) || !ThemeBackdropActive || !IsSet(SettingsGui) || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
         return
     }
+    BackdropCheckMonitorNow(hwnd, true)
+}
+
+; WM_WINDOWPOSCHANGED: arrives on every step of a drag (and on Win+Shift+Arrow moves). It runs INSIDE the drag loop, so it must be
+; nearly free: it is throttled to ~30 ms and the check itself only reads cached monitor data. A trailing check catches the last step.
+OnSettingsPosChanged(wParam, lParam, msg, hwnd) {
+    global ThemeBackdropActive, SettingsGui
+    static lastTick := 0
+    if (!IsSet(ThemeBackdropActive) || !ThemeBackdropActive || !IsSet(SettingsGui) || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
+        return
+    }
+    now := A_TickCount
+    if (now - lastTick < 30) {
+        SetTimer(BackdropTrailingCheck, -80)
+        return
+    }
+    lastTick := now
     BackdropCheckMonitorNow(hwnd)
 }
 
-; WM_WINDOWPOSCHANGED: arrives on every step of a drag (and on Win+Shift+Arrow moves), so the style switches mid-drag.
-OnSettingsPosChanged(wParam, lParam, msg, hwnd) {
+BackdropTrailingCheck() {
     global ThemeBackdropActive, SettingsGui
-    if (!ThemeBackdropActive || !IsObject(SettingsGui) || hwnd != SettingsGui.Hwnd) {
+    if (!IsSet(ThemeBackdropActive) || !ThemeBackdropActive || !IsSet(SettingsGui) || !IsObject(SettingsGui)) {
         return
     }
-    BackdropCheckMonitorNow(hwnd)
+    try BackdropCheckMonitorNow(SettingsGui.Hwnd)
+}
+
+BackdropDragMap() {
+    static d := Map()    ; hwnd -> true between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE
+    return d
+}
+
+BackdropIsDragging(hwnd) {
+    d := BackdropDragMap()
+    return (d.Has(hwnd) && d[hwnd] && GetKeyState("LButton", "P"))    ; the button check un-sticks the flag if EXITSIZEMOVE never came
 }
 
 ; Mica / Mica Alt / Acrylic over GDI-drawn controls does not survive on every monitor (observed: the controls vanish on a second
@@ -3064,33 +3495,248 @@ OnSettingsPosChanged(wParam, lParam, msg, hwnd) {
 ; SAME window switches to the plain solid style in place: no material, no extended glass. The app already paints every background
 ; black, so it simply becomes a solid black window with everything visible. No rebuild, so the window does not jump back to the
 ; center and unsaved edits are kept. Once it is fully back on the main monitor the backdrop returns.
-BackdropCheckMonitorNow(hwnd) {
-    global ThemeBackdropActive
+BackdropModeCache() {
     static mode := Map()    ; hwnd -> "glass" / "solid"
+    return mode
+}
+
+BackdropFadeCache() {
+    static fades := Map()    ; hwnd -> active fade state
+    return fades
+}
+
+BackdropCoverPool() {
+    static pool := Map()     ; hwnd -> reusable hidden overlay Gui
+    return pool
+}
+
+BackdropEnsureCover(hwnd) {
+    pool := BackdropCoverPool()
+    if pool.Has(hwnd) {
+        existing := pool[hwnd]
+        if (IsObject(existing) && DllCall("IsWindow", "Ptr", existing.Hwnd, "Int")) {
+            return existing
+        }
+        pool.Delete(hwnd)
+    }
+    baseBg := PaintBgRgb()
+    isDark := ((baseBg & 0xFF) < 0x80)
+    cover := Gui("-Caption +ToolWindow +E0x08080020 +Owner" hwnd)    ; WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
+    cover.BackColor := isDark ? "161616" : "F3F3F3"
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", cover.Hwnd, "UInt", 33, "Int*", 2, "UInt", 4)    ; DWMWCP_ROUND
+    DllCall("SetLayeredWindowAttributes", "Ptr", cover.Hwnd, "UInt", 0, "UChar", 0, "UInt", 0x2)
+    cover.Show("x0 y0 w1 h1 Hide")
+    pool[hwnd] := cover
+    return cover
+}
+
+BackdropGetVisibleRect(hwnd, &x, &y, &w, &h) {
+    rect := Buffer(16, 0)
+    if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 9, "Ptr", rect, "UInt", 16) = 0) {
+        x := NumGet(rect, 0, "Int")
+        y := NumGet(rect, 4, "Int")
+        w := NumGet(rect, 8, "Int") - x
+        h := NumGet(rect, 12, "Int") - y
+        return true
+    }
+    try {
+        WinGetPos(&x, &y, &w, &h, hwnd)
+        return true
+    }
+    return false
+}
+
+BackdropSyncCoverPos(state, showNow := false) {
+    if (!IsObject(state) || !DllCall("IsWindow", "Ptr", state.hwnd, "Int") || !DllCall("IsWindow", "Ptr", state.cover.Hwnd, "Int")) {
+        return
+    }
+    if BackdropGetVisibleRect(state.hwnd, &x, &y, &w, &h) {
+        key := x "," y "," w "," h
+        if (!showNow && key = state.lastRect) {    ; window did not move: no SetWindowPos
+            return
+        }
+        state.lastRect := key
+        flags := showNow ? 0x0054 : 0x0014    ; SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER
+        DllCall("SetWindowPos", "Ptr", state.cover.Hwnd, "Ptr", 0, "Int", x, "Int", y, "Int", w, "Int", h, "UInt", flags)
+    }
+}
+
+BackdropHideCover(cover) {
+    if (IsObject(cover) && DllCall("IsWindow", "Ptr", cover.Hwnd, "Int")) {
+        DllCall("SetLayeredWindowAttributes", "Ptr", cover.Hwnd, "UInt", 0, "UChar", 0, "UInt", 0x2)
+        DllCall("SetWindowPos", "Ptr", cover.Hwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x0097)    ; SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE
+    }
+}
+
+; Glass <-> solid switch hidden behind a short dip: the cover fades in (time based, eased), the style is swapped while it is nearly
+; opaque, it holds a beat so the repaint finishes unseen, then fades out. Everything is driven by the clock (not by tick counts), so a
+; slow frame just skips ahead instead of making the fade look choppy.
+BackdropFadeTransition(hwnd, targetMode) {
+    static IN_MS := 140, HOLD_MS := 40, OUT_MS := 260, PEAK := 130
+    fades := BackdropFadeCache()
+    if fades.Has(hwnd) {
+        state := fades[hwnd]
+        if (state.target = targetMode) {
+            return
+        }
+        state.target := targetMode
+        if (state.swapped) {    ; already swapped to the old style: dip again from where the fade is now
+            state.phase := "in"
+            state.swapped := false
+            state.t0 := A_TickCount
+            state.a0 := state.alpha
+        }
+        return
+    }
+
+    cover := BackdropEnsureCover(hwnd)
+    state := {
+        hwnd: hwnd,
+        cover: cover,
+        target: targetMode,
+        phase: "in",
+        alpha: 0,
+        a0: 0,
+        t0: A_TickCount,
+        swapped: false,
+        lastRect: "",
+        shown: -1,
+        timer: 0
+    }
+    DllCall("SetLayeredWindowAttributes", "Ptr", cover.Hwnd, "UInt", 0, "UChar", 0, "UInt", 0x2)
+    BackdropSyncCoverPos(state, true)
+
+    tickFn := (*) => BackdropFadeTick(state)
+    state.timer := tickFn
+    fades[hwnd] := state
+    SetTimer(tickFn, 15)
+}
+
+BackdropFadeTick(state) {
+    static IN_MS := 140, HOLD_MS := 40, OUT_MS := 260, PEAK := 130
+    fades := BackdropFadeCache()
+    hwnd := state.hwnd
+    cover := state.cover
+
+    if (!DllCall("IsWindow", "Ptr", hwnd, "Int") || !IsObject(cover) || !DllCall("IsWindow", "Ptr", cover.Hwnd, "Int")) {
+        SetTimer(state.timer, 0)
+        if fades.Has(hwnd) {
+            fades.Delete(hwnd)
+        }
+        return
+    }
+
+    BackdropSyncCoverPos(state, false)
+    now := A_TickCount
+
+    if (state.phase = "in") {
+        p := Min(1.0, (now - state.t0) / IN_MS)
+        e := p * (2 - p)    ; ease-out
+        state.alpha := Round(state.a0 + (PEAK - state.a0) * e)
+        if (p >= 1.0) {
+            state.alpha := PEAK
+            if !state.swapped {
+                state.swapped := true
+                if (state.target = "solid") {
+                    ApplyBackdropSolid(hwnd)
+                } else {
+                    ApplyBackdropGlass(hwnd)
+                }
+            }
+            state.phase := "hold"
+            state.t0 := A_TickCount
+        }
+    } else if (state.phase = "hold") {
+        if (now - state.t0 >= HOLD_MS) {
+            state.phase := "out"
+            state.t0 := now
+        }
+    } else {
+        p := Min(1.0, (now - state.t0) / OUT_MS)
+        e := p * p * (3 - 2 * p)    ; smoothstep
+        state.alpha := Round(PEAK * (1.0 - e))
+        if (p >= 1.0) {
+            SetTimer(state.timer, 0)
+            BackdropHideCover(cover)
+            if fades.Has(hwnd) {
+                fades.Delete(hwnd)
+            }
+            return
+        }
+    }
+    if (state.alpha != state.shown) {    ; only touch the cover when its opacity really changed
+        state.shown := state.alpha
+        DllCall("SetLayeredWindowAttributes", "Ptr", cover.Hwnd, "UInt", 0, "UChar", state.alpha, "UInt", 0x2)
+    }
+}
+BackdropSetCachedMode(hwnd, val) {
+    mode := BackdropModeCache()
+    fades := BackdropFadeCache()
+    pool := BackdropCoverPool()
+    if (val = "") {
+        if fades.Has(hwnd) {
+            SetTimer(fades[hwnd].timer, 0)
+            fades.Delete(hwnd)
+        }
+        if pool.Has(hwnd) {
+            try pool[hwnd].Destroy()
+            pool.Delete(hwnd)
+        }
+        if mode.Has(hwnd) {
+            mode.Delete(hwnd)
+        }
+    } else {
+        mode[hwnd] := val
+    }
+}
+
+BackdropCheckMonitorNow(hwnd, refreshHdr := false) {
+    global ThemeBackdropActive, cachedHdrState, lastHdrCheckTick
+    static monTick := 0, monCount := 1, pl := 0, pt := 0, pr := 0, pb := 0
+    mode := BackdropModeCache()
+    fades := BackdropFadeCache()
     if (!ThemeBackdropActive || !hwnd || !DllCall("IsWindow", "Ptr", hwnd, "Int") || DllCall("IsIconic", "Ptr", hwnd, "Int")) {
         return
     }
-    try {
-        WinGetPos(&wx, &wy, &ww, &wh, hwnd)
-        MonitorGet(MonitorGetPrimary(), &ml, &mt, &mr, &mb)
-    } catch {
-        return
+    if refreshHdr {
+        cachedHdrState := QueryWindowsPrimaryHdrState()
+        lastHdrCheckTick := A_TickCount
     }
-    want := (wx >= ml && wy >= mt && wx + ww <= mr && wy + wh <= mb) ? "glass" : "solid"
+    ; Monitor layout is cached (refreshed at most once a second, and on every drop / DPI change) so the per-drag-step cost is tiny.
+    if (refreshHdr || A_TickCount - monTick > 1000) {
+        try {
+            monCount := MonitorGetCount()
+            MonitorGet(MonitorGetPrimary(), &pl, &pt, &pr, &pb)
+        } catch {
+            return
+        }
+        monTick := A_TickCount
+    }
+    onPrimaryOnly := true
+    if (monCount > 1) {    ; single monitor: nothing to switch, the glass always stays
+        if !BackdropGetVisibleRect(hwnd, &wx, &wy, &ww, &wh) {
+            return
+        }
+        onPrimaryOnly := (wx >= pl && wy >= pt && wx + ww <= pr && wy + wh <= pb)    ; visible frame only, not the invisible resize border
+        if (!BackdropCoverPool().Has(hwnd) && !BackdropIsDragging(hwnd)) {
+            BackdropEnsureCover(hwnd)    ; built before it is needed, never in the middle of a drag
+        }
+    }
+    want := (!cachedHdrState && onPrimaryOnly) ? "glass" : "solid"
     have := mode.Has(hwnd) ? mode[hwnd] : "glass"
     if (want = have) {
         return
     }
-    mode[hwnd] := want
-    if (want = "solid") {
-        ApplyBackdropSolid(hwnd)
-    } else {
-        ApplyBackdropGlass(hwnd)
+    ; Leaving the main monitor switches at once (otherwise the controls vanish). Coming back waits for the drop, so the heavy
+    ; style swap never runs inside the drag loop (that was the stutter) and the window cannot flap at the screen edge.
+    if (want = "glass" && BackdropIsDragging(hwnd)) {
+        SetTimer(BackdropTrailingCheck, -150)
+        return
     }
+    mode[hwnd] := want
+    BackdropFadeTransition(hwnd, want)
 }
 
-; Only the DWM attributes change (cheap, no frame rebuild, no repaint): the client area is already painted black, so the switch is
-; invisible apart from the title bar.
 ApplyBackdropSolid(hwnd) {
     global ThemeBorderRgb
     noMargins := Buffer(16, 0)
@@ -3098,8 +3744,8 @@ ApplyBackdropSolid(hwnd) {
     try DllCall("dwmapi\DwmExtendFrameIntoClientArea", "Ptr", hwnd, "Ptr", noMargins)
     try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 35, "UInt*", 0x000000, "UInt", 4)    ; black title bar
     try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 34, "UInt*", RgbToBgr(ThemeBorderRgb), "UInt", 4)
+    DllCall("InvalidateRect", "Ptr", hwnd, "Ptr", 0, "Int", 0)
 }
-
 ApplyBackdropGlass(hwnd) {
     global UI_Backdrop, ThemeTextRgb
     backdropType := (UI_Backdrop = "mica") ? 2 : (UI_Backdrop = "acrylic") ? 3 : 4
@@ -3117,11 +3763,7 @@ ApplyBackdropChoice(mode) {
     prev := UI_Backdrop
     UI_Backdrop := mode
     DebugLogEvent("Window backdrop set to " mode)
-    ; Mica <-> Mica Alt <-> Acrylic only changes the DWM material: the app already paints black everywhere, so there is
-    ; nothing to rebuild. Swap the material on the open windows and just save. (Rebuilding the whole Settings window and
-    ; rewriting the script file on every dropdown change is what froze the script when switching quickly.)
     if (prev != "none" && mode != "none" && BackdropSupported()) {
-        backdropType := (mode = "mica") ? 2 : (mode = "acrylic") ? 3 : 4
         hwnds := []
         try {
             if IsObject(SettingsGui)
@@ -3136,7 +3778,8 @@ ApplyBackdropChoice(mode) {
                 hwnds.Push(RefreshPromptGui.Hwnd)
         }
         for h in hwnds {
-            try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", h, "UInt", 38, "Int*", backdropType, "UInt", 4)
+            BackdropSetCachedMode(h, "solid")
+            BackdropCheckMonitorNow(h, true)
         }
         QueueSettingsSave()
         return
@@ -3702,7 +4345,7 @@ OpenSettingsGui(initialTab := 0) {
         global Extra_Mon5_Dim_Percent, Extra_Mon5_HDR_Dim_Percent, Extra_Mon5_SDR_Sec, Extra_Mon5_HDR_Sec
         global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized
         global Comp_Games_List, Excluded_Processes_List, TrayMenuItems, trayListViewCtrl, trayDraftRef, trayRefreshFn
-        global LiveStatusRefs, SectionTitleHwnds, LiveCountdownRedMap
+        global LiveStatusRefs, SectionTitleHwnds, LiveCountdownRedMap, LiveMutedMap
 
         if IsObject(SettingsGui) {
             try {
@@ -3722,6 +4365,7 @@ OpenSettingsGui(initialTab := 0) {
         GroupTitleTips := []
         LiveStatusRefs := []
         LiveCountdownRedMap := Map()
+        LiveMutedMap := Map()
         SectionTitleHwnds := Map()
         HdrSwitchMap := Map()
         monCount := GetDetectedMonitorCount()
@@ -4463,14 +5107,16 @@ OpenSettingsGui(initialTab := 0) {
             MarkSettingsDirty()
         ))
 
-        AddSectionBox(g, lay.bx, 324, lay.bw, 86, "Competitive Games (.exe)", UI_Dark_Mode)
+       boxCompGames := AddSectionBox(g, lay.bx, 324, lay.bw, 86, "Competitive Games (.exe)", UI_Dark_Mode)
+        tipCompGames := "Executable names treated as Competitive Games for longer idle delays, automatic SDR switching, and automatically disabling debug logging at startup (if you re-enable debug logging manually, it stays on for that session)."
+        RegisterGroupTitleTip(boxCompGames, 180, tipCompGames)
         edtCompGames := g.AddEdit("x42 y346 w" lay.iw " h54 Multi", Comp_Games_List)
         StyleControlTheme(edtCompGames, UI_Dark_Mode)
-        RegisterTip(edtCompGames, "Comma-separated executable names treated as Competitive Games for longer idle timers and automatic SDR switching.")
+        RegisterTip(edtCompGames, "Comma-separated .exe names treated as Competitive Games for longer idle timers, automatic SDR switching, and automatically disabling debug logging at startup.")
         edtCompGames.OnEvent("Change", MarkSettingsDirty)
 
         AddSectionBox(g, lay.bx, 540, lay.bw, 92, "Never Dim Apps (.exe)", UI_Dark_Mode)
-        edtExcludedProcs := g.AddEdit("x42 y562 w" (lay.iw - 98) " h60 Multi", Excluded_Processes_List)
+        edtExcludedProcs := g.AddEdit("x42 y562 w" (lay.iw - 98) " h34 Multi", Excluded_Processes_List)
         StyleControlTheme(edtExcludedProcs, UI_Dark_Mode)
         RegisterTip(edtExcludedProcs, "Comma-separated .exe names (e.g. obs64.exe, Zoom.exe). Add :F :M :W :B :N after a name to limit when it counts (F=Fullscreen, M=Maximized, W=Windowed, B=Background, N=Minimized/tray), e.g. game.exe:F. Use :- to switch a rule off. Use the Choose button for a visual picker.")
         edtExcludedProcs.OnEvent("Change", MarkSettingsDirty)
@@ -4482,6 +5128,10 @@ OpenSettingsGui(initialTab := 0) {
         StyleControlTheme(btnNeverDimReset, UI_Dark_Mode)
         RegisterTip(btnNeverDimReset, "Clears the whole Never Dim Apps list. Nothing is saved until you press Apply / Save.")
         btnNeverDimReset.OnEvent("Click", (*) => (edtExcludedProcs.Value := "", MarkSettingsDirty()))
+        chkShareNever := g.AddCheckbox("x42 y600 w" (lay.iw - 98) " h24 Checked" Never_Dim_On_Share, "Never dim during screen share / live stream")
+        StyleControlTheme(chkShareNever, UI_Dark_Mode)
+        RegisterTip(chkShareNever, "When a call app (Discord, Root, Teams, Zoom, ...) goes fullscreen, or any app is sharing your screen or live streaming, the screens stay awake so the share never goes black. Live Status shows which app. Takes effect with Apply.")
+        chkShareNever.OnEvent("Click", MarkSettingsDirty)
 
         boxMediaBrowsers := AddSectionBox(g, lay.bx, 416, lay.bw, 118, "Video Players && Browsers (.exe)", UI_Dark_Mode)
         tipMediaBrowsers := "Tells OLED Engine which apps count as 'watching a video', so the screen isn't dimmed while you watch.`n`n"
@@ -4501,10 +5151,13 @@ OpenSettingsGui(initialTab := 0) {
         edtMediaPlayers.OnEvent("Change", MarkSettingsDirty)
         edtBrowsers.OnEvent("Change", MarkSettingsDirty)
 
-        tBackupLbl := g.AddText("x42 y643 w120 +0x100", "Settings Backup")
-        btnOpenCfg    := g.AddButton("x170 y638 w140 h26", "Open Config Folder")
-        btnBackupNow  := g.AddButton("x316 y638 w110 h26", "Back Up Now")
-        btnRestoreBak := g.AddButton("x432 y638 w130 h26", "Restore Backup...")
+        tBackupLbl := g.AddText("x42 y643 w100 +0x100 Hidden", "Settings Backup")
+        bkW := (lay.iw - 4 * 6) // 5      ; five equal buttons that fill the whole row
+        btnOpenCfg    := g.AddButton("x42 y638 w" bkW " h26", "Open Config Folder")
+        btnBackupNow  := g.AddButton("x+6 yp w" bkW " h26", "Back Up Now")
+        btnRestoreBak := g.AddButton("x+6 yp w" bkW " h26", "Restore Backup")
+        btnExport     := g.AddButton("x+6 yp w" bkW " h26", "Export Settings")
+        btnImport     := g.AddButton("x+6 yp w" bkW " h26", "Import Settings")
         StyleControlTheme(tBackupLbl, UI_Dark_Mode, true)
         StyleControlTheme(btnOpenCfg, UI_Dark_Mode)
         StyleControlTheme(btnBackupNow, UI_Dark_Mode)
@@ -4515,6 +5168,12 @@ OpenSettingsGui(initialTab := 0) {
         btnOpenCfg.OnEvent("Click", (*) => OpenSettingsFolder())
         btnBackupNow.OnEvent("Click", (*) => BackupSettingsNow())
         btnRestoreBak.OnEvent("Click", (*) => RestoreSettingsBackup())
+        StyleControlTheme(btnExport, UI_Dark_Mode)
+        StyleControlTheme(btnImport, UI_Dark_Mode)
+        RegisterTip(btnExport, "Saves your applied settings, presets, zones and automation lists into one file you can copy to another PC. Stats are not included.")
+        RegisterTip(btnImport, "Loads an exported settings file. A safety backup is made first, then OLED Engine reloads.")
+        btnExport.OnEvent("Click", (*) => ExportSettings())
+        btnImport.OnEvent("Click", (*) => SetTimer(ImportSettings, -50))
 
         ; --------------------------------------------------------------------------
         ; TAB: STATS (WITH DEBUG TELEMETRY, LOG PATH & OPEN LOG BUTTON)
@@ -4535,33 +5194,115 @@ OpenSettingsGui(initialTab := 0) {
         StyleControlTheme(btnResetStPri, UI_Dark_Mode)
         RegisterTip(btnResetStPri, "Resets Monitor 1 dimmed/active time, triggers, wakes, and active time since pixel refresh.")
 
+        ; One compact row per extra monitor (up to 4 rows for 5 monitors); the box grows with the monitor count and everything below moves down.
         extraStatTitle := (monCount <= 1) ? "Additional Monitors Stats" : ((monCount = 2) ? "Monitor 2 Stats" : "Monitors 2–" monCount " Stats")
         extraResetLabel := (monCount <= 2) ? "Reset Monitor 2" : "Reset Monitors 2–" monCount
         extraTipForStats := (extraSummary != "") ? extraSummary : "No additional monitors connected"
-        boxStSec := AddSectionBox(g, lay.bx, 202, lay.bw, 118, extraStatTitle, UI_Dark_Mode)
-        RegisterGroupTitleTip(boxStSec, 195, extraTipForStats)
-        txtStSec1 := g.AddText("x42 y224 w" lay.iw " +0x100", (monCount <= 1) ? "No additional monitors connected" : ("Dimmed / Blackout: " FormatDuration(secondaryDimmedMs) "  |  Active: " FormatDuration(secondaryUndimmedMs)))
-        txtStSec2 := g.AddText("x42 y248 w" lay.iw " +0x100", "Dim / Blackout Triggers: " secondaryDimBlackoutTriggers "  |  Wakes: " secondaryWakeCount)
-        btnResetStSec := g.AddButton("x" (lay.ir - 126) " y284 w126 h26", extraResetLabel)
-        StyleControlTheme(txtStSec1, UI_Dark_Mode)
-        StyleControlTheme(txtStSec2, UI_Dark_Mode, true)
+        statIdxList := extraIndices
+        statMonCount := monCount
+        if (STATS_TEST_FAKE_MONITORS > 1) {    ; layout test: pretend there are that many monitors (Stats tab only)
+            statIdxList := []
+            Loop STATS_TEST_FAKE_MONITORS - 1 {
+                statIdxList.Push(A_Index + 1)
+            }
+            statMonCount := STATS_TEST_FAKE_MONITORS
+            extraStatTitle := (statMonCount = 2) ? "Monitor 2 Stats" : "Monitors 2–" statMonCount " Stats"
+            extraResetLabel := (statMonCount = 2) ? "Reset Monitor 2" : "Reset Monitors 2–" statMonCount
+        }
+        statRows := Max(1, statIdxList.Length)
+        statPitch := 26    ; row spacing of the per-monitor lines (Monitor 1 box uses 24)
+        statBtnY := 224 + statPitch * statRows + 8
+        statBoxH := (statBtnY + 26 + 10) - 202
+        statDy := statBoxH - 118
+        boxStSec := AddSectionBox(g, lay.bx, 202, lay.bw, statBoxH, extraStatTitle, UI_Dark_Mode)
+        statSecRows := []
+        statTips := []
+        if (statIdxList.Length = 0) {
+            c := g.AddText("x42 y224 w" lay.iw " +0x100", "No additional monitors connected")
+            StyleControlTheme(c, UI_Dark_Mode)
+            statSecRows.Push({idx: 0, ctrl: c})
+        } else {
+            for mIdxStat in statIdxList {
+                c := g.AddText("x42 y" (224 + statPitch * (A_Index - 1)) " w" lay.iw " +0x100", StatsExtraRowText(mIdxStat))
+                StyleControlTheme(c, UI_Dark_Mode)
+                statSecRows.Push({idx: mIdxStat, ctrl: c})
+                ; hover tip per monitor: the same text the monitor's own tab shows (name, resolution, ...)
+                rowTip := ""
+                if extraTabMap.Has(mIdxStat) {
+                    try rowTip := SettingsTabTipMap[extraTabMap[mIdxStat]]
+                }
+                if (rowTip = "") {
+                    try rowTip := GetMonitorHoverInfo(mIdxStat)
+                }
+                if (rowTip = "") {
+                    rowTip := "Monitor " mIdxStat
+                }
+                if !InStr(rowTip, "Monitor " mIdxStat) {
+                    rowTip := "Monitor " mIdxStat ": " rowTip
+                }
+                RegisterTip(c, rowTip)
+                statTips.Push(rowTip)
+            }
+        }
+        if (statTips.Length > 0) {    ; the box title lists every monitor, one per line
+            RegisterGroupTitleTip(boxStSec, 195, JoinArray(statTips, "`n"))
+        } else {
+            RegisterGroupTitleTip(boxStSec, 195, extraTipForStats)
+        }
+        ; With more than one extra monitor the reset has a drop-down: all extra monitors (2+) or just one of them.
+        ddlResetSec := ""
+        if (statIdxList.Length > 1) {
+            resetChoices := ["All extra monitors (" statIdxList[1] "–" statIdxList[statIdxList.Length] ")"]
+            for mIdxChoice in statIdxList {
+                resetChoices.Push("Monitor " mIdxChoice " only")
+            }
+            ddlResetSec := g.AddDropDownList("x" (lay.ir - 126 - 8 - 190) " y" (statBtnY + 1) " w190 r" resetChoices.Length " Choose1", resetChoices)
+            StyleControlTheme(ddlResetSec, UI_Dark_Mode)
+            RegisterTip(ddlResetSec, "Choose which monitor to reset: every extra monitor, or just one of them. Monitor 1 is never affected (it has its own Reset button above).")
+            extraResetLabel := "Reset"
+        }
+        btnResetStSec := g.AddButton("x" (lay.ir - 126) " y" statBtnY " w126 h26", extraResetLabel)
         StyleControlTheme(btnResetStSec, UI_Dark_Mode)
-        RegisterTip(btnResetStSec, (monCount <= 2) ? "Resets Monitor 2 dimmed/active time, triggers, and wakes." : "Resets Monitors 2–" monCount " dimmed/active time, triggers, and wakes.")
+        if IsObject(ddlResetSec) {
+            RegisterTip(btnResetStSec, "Resets the monitor chosen in the drop-down: dimmed/active time, triggers, and wakes.")
+        } else {
+            RegisterTip(btnResetStSec, (monCount <= 2) ? "Resets Monitor 2 dimmed/active time, triggers, and wakes." : "Resets Monitors 2–" monCount " dimmed/active time, triggers, and wakes.")
+        }
 
-        boxDbg := AddSectionBox(g, lay.bx, 326, lay.bw, 120, "Debug Telemetry Log", UI_Dark_Mode)
-        chkDebugLog := g.AddCheckbox("x42 y348 w276 Checked" Debug_Log_Enabled, "Write debug telemetry log")
+        ; ---- Weekly report + CSV export (scripts\UsageStats.ahk). Built only when a button is clicked: no background work. ----
+        wkY := 326 + statDy
+        boxWk := AddSectionBox(g, lay.bx, wkY, lay.bw, 76, "Weekly Report && Export", UI_Dark_Mode)
+        txtWkHint := g.AddText("x42 y" (wkY + 22) " w" lay.iw " +0x100", "Per-day dim / active time, wakes and pixel refreshes. Built only when you click.")
+        btnWkOpen := g.AddButton("x42 y" (wkY + 42) " w160 h26", "Open Weekly Report")
+        wkExpLabels := UsageStats.ExportLabels(false)
+        btnWkCsv  := g.AddButton("x+8 yp w110 h26", "Export CSV")
+        ddlWkCsv  := g.AddDropDownList("x+8 yp+1 w190 r" wkExpLabels.Length " Choose" wkExpLabels.Length, wkExpLabels)
+        StyleControlTheme(txtWkHint, UI_Dark_Mode, true)
+        StyleControlTheme(btnWkOpen, UI_Dark_Mode)
+        StyleControlTheme(ddlWkCsv, UI_Dark_Mode)
+        StyleControlTheme(btnWkCsv, UI_Dark_Mode)
+        RegisterTip(ddlWkCsv, "Which days to put in the CSV: today, the last 7 / 14 / 30 / 90 days, this or last month, this year, or everything recorded.")
+        RegisterTip(btnWkOpen, "Opens a report for this week, last week, the last 7 / 30 days or everything recorded, with a per-day table, week-over-week comparison and pixel refresh info. Nothing is calculated until you click.")
+        RegisterTip(btnWkCsv, "Saves the range chosen in the drop-down as a CSV file (one row per day and monitor) that opens in Excel or Google Sheets. The Reset buttons above do not delete this history.")
+        btnWkOpen.OnEvent("Click", (*) => UsageStats.ShowReport())
+        btnWkCsv.OnEvent("Click", (*) => UsageStats.ExportByIndex(ddlWkCsv.Value, false))
+        statDy += 84    ; everything below moves down by the height of this box
+
+       boxDbg := AddSectionBox(g, lay.bx, 326 + statDy, lay.bw, 120, "Debug Telemetry Log", UI_Dark_Mode)
+        chkDebugLog := g.AddCheckbox("x42 y" (348 + statDy) " w276 Checked" Debug_Log_Enabled, "Write debug telemetry log")
+        DebugLogChkCtrl := chkDebugLog
         StyleControlTheme(chkDebugLog, UI_Dark_Mode)
         RegisterTip(chkDebugLog, "Appends state, display mode, session lock, and dim/wake events to the configured log file.")
         chkDebugLog.OnEvent("Click", MarkSettingsDirty)
 
-        btnOpenDbgLog := g.AddButton("x" (lay.ir - 114) " y345 w114 h26", "Open Log")
+        btnOpenDbgLog := g.AddButton("x" (lay.ir - 114) " y" (345 + statDy) " w114 h26", "Open Log")
         StyleControlTheme(btnOpenDbgLog, UI_Dark_Mode)
         RegisterTip(btnOpenDbgLog, "Opens the debug log file in your default text editor.")
         btnOpenDbgLog.OnEvent("Click", (*) => OpenDebugLogFile(edtDbgLogPath.Value))
 
-        lblDbgPath := g.AddText("x42 y386 w72 h20 +0x100", "Save To")
-        edtDbgLogPath := g.AddEdit("x116 y382 w" (lay.ir - 72 - 6 - 116) " h26 -Multi", GetEffectiveDebugLogPath())
-        btnBrowseDbgLog := g.AddButton("x" (lay.ir - 72) " y382 w72 h26", "Browse...")
+        lblDbgPath := g.AddText("x42 y" (386 + statDy) " w72 h20 +0x100", "Save To")
+        edtDbgLogPath := g.AddEdit("x116 y" (382 + statDy) " w" (lay.ir - 72 - 6 - 116) " h26 -Multi", GetEffectiveDebugLogPath())
+        btnBrowseDbgLog := g.AddButton("x" (lay.ir - 72) " y" (382 + statDy) " w72 h26", "Browse...")
         StyleControlTheme(lblDbgPath, UI_Dark_Mode)
         StyleControlTheme(edtDbgLogPath, UI_Dark_Mode)
         StyleControlTheme(btnBrowseDbgLog, UI_Dark_Mode)
@@ -4570,31 +5311,22 @@ OpenSettingsGui(initialTab := 0) {
         edtDbgLogPath.OnEvent("Change", MarkSettingsDirty)
         btnBrowseDbgLog.OnEvent("Click", (*) => BrowseDebugLogPath(edtDbgLogPath))
 
-        txtDbgHint := g.AddText("x42 y414 w" lay.iw " h20 +0x100", "Default: logs\debug.log")
+        txtDbgHint := g.AddText("x42 y" (414 + statDy) " w" lay.iw " h20 +0x100", "Default: logs\debug.log")
         StyleControlTheme(txtDbgHint, UI_Dark_Mode, true)
 
-        btnStRefresh  := g.AddButton("x28 y454 w110 h28", "Refresh")
-        btnStResetAll := g.AddButton("x+10 yp w126 h28", "Reset All Stats")
-        StyleControlTheme(btnStRefresh, UI_Dark_Mode)
+        btnStResetAll := g.AddButton("x28 y" (454 + statDy) " w126 h28", "Reset All Stats")
         StyleControlTheme(btnStResetAll, UI_Dark_Mode)
         RegisterTip(btnStResetAll, "Resets all saved statistics and pixel refresh timer for all monitors.")
 
-        refreshStatsTabLabels := (*) => (
-            txtStPri1.Text := "Dimmed / Blackout: " FormatDuration(primaryDimmedMs) "  |  Active: " FormatDuration(primaryUndimmedMs),
-            txtStPri2.Text := "Dim / Blackout Triggers: " primaryDimBlackoutTriggers "  |  Wakes: " primaryWakeCount,
-            txtStPri3.Text := "Active time since refresh: " FormatDuration(oledActiveMsSinceRefresh),
-            txtStPri4.Text := "Session uptime: " FormatDuration(A_TickCount - scriptStartTick),
-            txtStSec1.Text := (monCount <= 1) ? "No additional monitors connected" : ("Dimmed / Blackout: " FormatDuration(secondaryDimmedMs) "  |  Active: " FormatDuration(secondaryUndimmedMs)),
-            txtStSec2.Text := "Dim / Blackout Triggers: " secondaryDimBlackoutTriggers "  |  Wakes: " secondaryWakeCount
-        )
+        refreshStatsTabLabels := (*) => StatsTabFillLabels()
 
-        btnStRefresh.OnEvent("Click", refreshStatsTabLabels)
+        RegisterStatsTabLive(statsTabIdx, txtStPri1, txtStPri2, txtStPri3, txtStPri4, statSecRows)
         btnResetStPri.OnEvent("Click", (*) => (
             ResetMonitor1Stats(),
             refreshStatsTabLabels()
         ))
         btnResetStSec.OnEvent("Click", (*) => (
-            ResetMonitor2PlusStats(),
+            StatsResetExtraChoice(ddlResetSec, statIdxList),
             refreshStatsTabLabels()
         ))
         btnStResetAll.OnEvent("Click", (*) => (
@@ -4641,27 +5373,31 @@ OpenSettingsGui(initialTab := 0) {
 
         ; --- Utility hotkeys: empty = predefined default ---
         UtilityHkCtrls.Clear()
-        boxUtil := AddSectionBox(g, lay.bx, hkY, lay.bw, 28 + 3 * 34 + 26, "Utility Hotkeys", UI_Dark_Mode)
+        boxUtil := AddSectionBox(g, lay.bx, hkY, lay.bw, 28 + 4 * 34 + 40, "Utility Hotkeys", UI_Dark_Mode)
         utilY := hkY + 28
         for utilItem in [["CursorRestore", "Restore Cursor", "Left Ctrl+Left Alt+C"]
                        , ["Diagnostics", "Diagnostic Report", "Left Ctrl+Left Alt+H"]
-                       , ["DevReload", "Reload Script", "Left Ctrl+Left Alt+R"]] {
+                       , ["DevReload", "Reload Script", "Left Ctrl+Left Alt+R"]
+                       , ["Peek", "Peek (hold)", ""]] {
             lblU := g.AddText("x42 y" (utilY + 3) " w144 +0x100", utilItem[2])
             hkU := g.AddHotkey("x192 y" utilY " w" hkW, GetUtilityHotkeyVar(utilItem[1]))
             btnU := g.AddButton("x" (192 + hkW + 8) " y" (utilY - 1) " w66 h24", "Clear")
             StyleControlTheme(lblU, UI_Dark_Mode)
             StyleControlTheme(hkU, UI_Dark_Mode)
             StyleControlTheme(btnU, UI_Dark_Mode)
-            RegisterTip(lblU, "Custom shortcut for " utilItem[2] ". Leave empty to use the default (" utilItem[3] ").")
-            RegisterTip(hkU, "Custom shortcut for " utilItem[2] ". Leave empty to use the default (" utilItem[3] ").")
+            tipU := (utilItem[1] = "Peek")
+                ? "Hold this key to undim every screen. When you let go, the screens dim again at once (no waiting for the idle timer). Leave empty to turn Peek off."
+                : "Custom shortcut for " utilItem[2] ". Leave empty to use the default (" utilItem[3] ")."
+            RegisterTip(lblU, tipU)
+            RegisterTip(hkU, tipU)
             hkU.OnEvent("Change", MarkSettingsDirty)
             btnU.OnEvent("Click", MakeClearHotkeyCallback(hkU))
             AddUtilityHkCtrl(utilItem[1], hkU)
             utilY += 34
         }
-        txtUtilHint := g.AddText("x42 y" (utilY + 2) " w" lay.iw " +0x100", "Empty = default (Left Ctrl + Left Alt + C / H / R). Right Alt / AltGr is never used.")
+        txtUtilHint := g.AddText("x42 y" (utilY + 2) " w" lay.iw " +0x100", "Empty = default (Left Ctrl + Left Alt + C / H / R). Peek has no default: empty = off. Right Alt / AltGr is never used.")
         StyleControlTheme(txtUtilHint, UI_Dark_Mode, true)
-        hkY += 28 + 3 * 34 + 26 + 8
+        hkY += 28 + 4 * 34 + 40 + 8
 
         btnResetHk := g.AddButton("x28 y" (hkY + 6) " w116 h26", "Reset Defaults")
         StyleControlTheme(btnResetHk, UI_Dark_Mode)
@@ -4747,6 +5483,56 @@ OpenSettingsGui(initialTab := 0) {
         boxLog := AddSectionBox(g, lay.bx, aboutY, lay.bw, 24 + logEditH + 14, logTitleText, UI_Dark_Mode)
         txtLogTitle := boxLog.title
         changelogEntries := [
+            ["Version", "2.2.0"],
+            ["New", "Live Tray Icon & Countdown Tooltip: The system tray icon now updates dynamically to reflect Active, Gentle Dim, Dimmed, Paused, and Never Dim states (alongside yellow and red pixel refresh reminders), with a live idle countdown in the hover tooltip."],
+            ["New", "Tray Icon Visual Guide: Added a Tray Icon Guide button inside Help & About -> Quick Help & Controls that opens a live preview window showing each icon state in your current accent color."],
+            ["New", "Stats Graph View & CSV Export: Added an interactive graph view for visualizing usage trends and one-click CSV export for saving or analyzing stats externally."],
+            ["New", "Peek Hotkey: Hold a dedicated hotkey to temporarily undim all screens for a quick glance, then release to return to dimmed immediately without waiting for the idle timer."],
+            ["New", "Panic / Safe-Mode Hotkey: Instantly removes all active dim and blackout overlays, restores the cursor and desktop icons, and pauses dimming as a one-key escape hatch."],
+            ["New", "Meeting & Screen-Share Detection: Automatically treats active Microsoft Teams, Zoom, and OBS capture sessions as Never Dim so your display never darkens mid-call or mid-recording."],
+            ["New", "Settings Export / Import & Per-Tab Reset: Back up your configuration, transfer it to another PC, or reset individual settings tabs without wiping your entire setup."],
+            ["New", "Custom Zones — Invert & Per-Edge Offsets: Added an Invert option to dim the entire window except the configured zone (ideal for padded browser viewports like Zen Browser), plus individual pixel offset controls for each window edge."],
+            ["New", "Taskbar Dimming — Darken Mode: Added a new Darken mode for taskbar dimming and renamed the standard dim option to Transparent mode."],
+            ["New", "Trigger Games Reset: Added a Reset button to quickly clear all entries in the Trigger Games table."],
+            ["New", "Quick Feature Requests: Added a Submit a Feature button inside Help & About."],
+            ["Fixes", "Video Detection Accuracy: Fixed fullscreen MPC-HC and MPC-BE pause detection, and eliminated false `"video playing / paused`" triggers in browsers caused by background apps, leftover states, closed tabs, or the YouTube home page."],
+            ["Fixes", "Gentle Dim with Minimized Games: Fixed Gentle Dim skipping its gradual transition and fading immediately when a game is minimized on the desktop."],
+            ["Fixes", "Multi-Monitor Manual Dimming: Fixed secondary monitors (Monitor 2+) failing to dim on schedule when Monitor 1 is manually dimmed or mid-Gentle Dim."],
+            ["Fixes", "Fullscreen Click Wake Mode: Fixed Click wake mode failing to dismiss dim or blackout overlays during fullscreen games or after Alt+Tabbing."],
+            ["Fixes", "In-Game Auto-Dim & Phantom Cursor: Fixed auto-dim wake behavior inside games (such as Rainbow Six Siege) and prevented the hidden cursor from clicking elements behind the screen."],
+            ["Fixes", "Minimized Game Overlay & Desktop Icons: Fixed dim and blackout overlays getting stuck while scrolling on a secondary monitor with a game minimized, and fixed desktop icons failing to hide when launching a competitive game."],
+            ["Fixes", "App Automation Reopen: Fixed configured applications not reopening properly after closing in App Automation."],
+            ["Fixes", "HDR UI Visibility: Fixed invisible UI controls in HDR mode by automatically switching Mica/Acrylic glass backdrops to a solid dark background while HDR is active and restoring your chosen backdrop in SDR."],
+            ["Performance", "General Code Optimizations."],
+            ["Improvements", "Redesigned Stats Tab: Overhauled the layout to show all 5 monitors at once with per-monitor filtering and multi-interval weekly reports."],
+            ["Improvements", "Revamped Live Status: Redesigned the Live Status view with a cleaner layout, clearer diagnostic breakdowns, executable icons next to active process names, and an active Gentle Dim indicator."],
+            ["Improvements", "Single-Monitor Edge Backdrop: Prevented the window backdrop from switching to the standard theme near screen edges on single-monitor setups while keeping the behavior on multi-monitor setups."],
+            ["Version", "2.1.4"],
+            ["New", "Windows 11 24H2+ HDR API: Added support so Auto Color Management (WCG) is no longer misread or toggled as HDR."],
+            ["New", "Secondary Monitor Cursor Hiding: Extended idle cursor hiding to dimmed secondary monitors (Monitors 2+) and updated the cursor guard to keep them hidden."],
+            ["New", "Game Mode Relaunch Args: Preserved original command-line launch arguments when Game Mode reopens closed apps."],
+            ["Fixes", "Idle Timer & Wake Resets: Fixed Monitor 1's idle countdown and wake logic repeatedly resetting on synthetic or background input by switching idle tracking to A_TimeIdlePhysical across IdleEngine.ahk and Wake.ahk."],
+            ["Fixes", "Multi-Monitor Backdrop Dragging: Fixed the Settings window disappearing when dragged to another monitor while a backdrop is active by switching the theme in real time across monitors."],
+            ["Fixes", "Idle Delays Over 1,000s: Fixed delays of 1,000+ seconds silently resetting to defaults on Apply/Save due to comma formatting."],
+            ["Fixes", "Cursor Hide Toggle Timing: Fixed `"Hide cursor on idle`" toggling immediately when clicked instead of waiting for Apply/Save & Close."],
+            ["Fixes", "Monitor 2 Primary Display: Fixed extra monitors failing to detect or wake when Monitor 2 is set as the Windows Primary display."],
+            ["Fixes", "Browser Media Detection: Fixed false movie_playing detection when a windowed browser is covered on the same monitor or by a window dragged from an adjacent display, and tightened browser name matching."],
+            ["Fixes", "Live Status & Labels: Fixed Live Status countdown text overlapping or getting covered by the red seconds counter, and updated status labels to read applied Auto-Dim settings instead of unsubmitted drafts."],
+            ["Fixes", "Test Dim & Live HDR: Fixed `"Test Dim (3s)`" overlapping timers on rapid clicks and respected the live HDR toggle on Monitor 1 before Apply."],
+            ["Fixes", "Browser Fade Speed: Fixed closing the Browser tab resetting saved browser fade speed back to 350 ms."],
+            ["Fixes", "Pinned Presets: Fixed deleting a pinned preset leaving a broken pin reference behind."],
+            ["Fixes", "Hotkey Formatting: Fixed hotkey normalization doubling < or > modifiers into invalid syntax and fixed modifier-only hotkey labels (showing Ctrl + Alt instead of Ctrl + !)."],
+            ["Fixes", "UI, Tray & Startup Cleanups: Fixed disabled checkbox text swapping red and blue color channels, removed a duplicate `"Check for Updates`" tray entry, and removed a stray GUI call during startup INI loading."],
+            ["Fixes", "Code & Anti-Cheat Cleanups: Fixed a syntax brace error in competitive-game polling, removed a duplicate else if block in CheckIdleActivity(), removed a misplaced code snippet in media playback detection, and stripped dead explorer.exe memory-injection calls to avoid false AV/anti-cheat flags."],
+            ["Performance", "Faster Game Polling: Reduced competitive-game polling from 1000 ms to 250 ms (and bypassed throttling while extra monitors are dimmed) for faster wake response."],
+            ["Performance", "Non-Blocking Browser UIA: Replaced blocking Critical `"On`" locks around browser UIA COM calls with a re-entrancy guard so stalled tabs do not freeze other timers."],
+            ["Performance", "Memory & Hook Cleanup: Cleared old tray menu label buffers on rebuilds to prevent memory growth and properly released the desktop icon WinEvent hook on exit."],
+            ["Improvements", "Per-Monitor Live Status: Kept Live Status active per monitor whenever at least one monitor has Auto-Dim enabled, rather than disabling it globally if one screen is set to manual."],
+            ["Improvements", "DDC/CI Power-Off Settle: Added a 1.5 s settle window after DDC/CI monitor power-off so Windows PnP display events do not immediately wake the screen back up."],
+            ["Improvements", "Game Mode Exit & Shutdown: Cancelled the Game Mode exit countdown if a trigger game launches mid-countdown and skipped relaunching apps during Windows shutdown or logoff."],
+            ["Improvements", "Audio & DPI Scaling: Scaled built-in notification sounds (Notify and Ding) in memory with the 4-step volume setting and scaled browser toolbar popup thresholds by window DPI."],
+            ["Improvements", "Update Guard, Hotkeys & Logs: Added a re-entrancy guard to update checks, persisted utility hotkey rebinds in uncompiled .ahk mode, cleaned up unused wake listeners immediately after single-monitor fades, and removed verbose stack-trace spam from logs."],
+            ["Improvements", "Idle Reset Diagnostics: Added a RESET primary timer: debug trace in IdleEngine.ahk to log input, physical idle, click, movement, and cursor coordinates when a timer reset occurs."],
             ["Version", "2.1.3"],
             ["New", "Tray Check for Updates: Added a `"Check for Updates`" option directly to the system tray menu for quick access and so you can update to the latest version even if the Settings GUI is inaccessible."],
             ["New", "Report a Bug Button: Added a `"Report a Bug`" button to the right end of the Silent Crash row in Help / About, opening the GitHub issue template picker directly."],
@@ -4837,7 +5623,9 @@ OpenSettingsGui(initialTab := 0) {
             "• Monitors 2–5: each display is independent; activity wakes only that display.",
             "• Hotkeys: none by default. Record one per monitor in the Hotkeys tab.",
             "• Cursor missing? Press Ctrl+Alt+C to bring it back instantly.",
-            "• Diagnostics: press Ctrl+Alt+H anytime to open the live state and self-test report."
+            "• Diagnostics: press Ctrl+Alt+H anytime to open the live state and self-test report.",
+            "• Tray icon, top-right dot = dim state (light blue: Gentle, blue: Dimmed, grey: Paused, green: Never dim). Hover it for a live countdown.",
+            "• Tray icon, bottom-right dot = pixel refresh (yellow: due soon, red: overdue)."
              ]
 
         aboutLater := []
@@ -4877,8 +5665,13 @@ OpenSettingsGui(initialTab := 0) {
         btnBugReport := g.AddButton("x" (lay.ir - 150) " y" crashBtnY " w150 h26", "🐞  Report a Bug")
         StyleControlTheme(btnBugReport, UI_Dark_Mode)
         aboutLater.Push(btnBugReport)
-        RegisterTip(btnBugReport, "Opens the OLED Engine GitHub issues page in your browser so you can report a bug or suggest a feature. Please include your version (v" APP_VERSION ") and your Windows build.")
+        RegisterTip(btnBugReport, "Opens the OLED Engine GitHub issues page in your browser so you can report a bug. Please include your version (v" APP_VERSION ") and your Windows build.")
         btnBugReport.OnEvent("Click", (*) => Run(BUGREPORT_URL))
+        btnFeatureReq := g.AddButton("x" (lay.ir - 150 - 8 - 160) " y" crashBtnY " w160 h26", "💡  Submit a Feature")
+        StyleControlTheme(btnFeatureReq, UI_Dark_Mode)
+        aboutLater.Push(btnFeatureReq)
+        RegisterTip(btnFeatureReq, "Opens the OLED Engine GitHub issues page in your browser: click New issue, then choose the feature request option to suggest an idea. Please include your version (v" APP_VERSION ").")
+        btnFeatureReq.OnEvent("Click", (*) => Run(FEATUREREQ_URL))
 
         crashBoxH := crashBtnY - aboutY + 26 + 14
         boxCrash.Move(, , , crashBoxH)
@@ -4920,7 +5713,7 @@ OpenSettingsGui(initialTab := 0) {
         ))
 
         btnStartX := 16 + exactTabW - 306
-        txtGuiVer := g.AddText("x16 y" (buttonsY + 7) " w" (btnStartX - 24) " +0x100", "v" APP_VERSION)
+        txtGuiVer := g.AddText("x16 y" (buttonsY + 7) " w60 +0x100", "v" APP_VERSION)
         StyleControlTheme(txtGuiVer, UI_Dark_Mode, true)
 
         btnApply := g.AddButton("x" btnStartX " y" buttonsY " w96 h30 Disabled", "Apply")
@@ -4930,12 +5723,35 @@ OpenSettingsGui(initialTab := 0) {
         StyleControlTheme(btnSave, UI_Dark_Mode)
         StyleControlTheme(btnQuit, UI_Dark_Mode)
         SettingsApplyBtn := btnApply
+        resetStore := TabResetStore()
+        resetStore.Clear()
+        genUi := {startWin: chkStartWin, startMin: chkStartMin, share: chkShareNever, comp: edtCompGames
+            , excluded: edtExcludedProcs, players: edtMediaPlayers, browsers: edtBrowsers}
+        careUi := {deskHide: chkDeskHide, cursorHide: chkCursorHide, deskIdle: edtDeskIdle, remind: chkRefreshRem
+            , days: edtRefreshDays, hours: edtRefreshHours, mins: edtRefreshMins, style: ddlAlertStyle
+            , popupSound: ddlPopupSound, popupMon: ddlPopupMon, dimChk: chkDimSound, wakeChk: chkWakeSound
+            , dimSound: ddlDimSound, wakeSound: ddlWakeSound, volume: sldSoundVol, volumeTxt: txtSoundVol
+            , syncDesk: syncDeskHideState, syncRemind: syncRefreshRemState}
+        resetStore[iconsTabIdx] := {name: "General", fn: ResetGeneralTab.Bind(genUi)
+            , note: "Resets startup options, app lists and the tray menu. The app lists are cleared. Theme and Run as administrator stay as they are."}
+        resetStore[careTabIdx] := {name: "OLED Care", fn: ResetCareTab.Bind(careUi)
+            , note: "Resets icons and cursor, pixel refresh reminder, sounds and taskbar. Long-idle display off and stats stay as they are."}
+        resetStore[zonesTabIdx] := {name: "Zones", fn: ResetZonesTab
+            , note: "Turns zones off and resets dim level and fade. Your drawn zones are kept."}
+        resetStore[autoTabIdx] := {name: "Automation", fn: ResetAutomationTab
+            , note: "Turns automation off and resets the exit delay. Your games, apps and file paths are kept."}
+        btnResetTab := g.AddButton("x84 y" buttonsY " w130 h30", "Reset This Tab")
+        StyleControlTheme(btnResetTab, UI_Dark_Mode)
+        btnResetTab.OnEvent("Click", (*) => ResetCurrentTab(tabs.Value))
+        UpdateResetTabButton(btnResetTab, startTab)
+        tabs.OnEvent("Change", (*) => UpdateResetTabButton(btnResetTab, tabs.Value))
 
           collectAndApply := (closeAfter) => (
             SetSoundSelections(ddlDimSound.Text, ddlWakeSound.Text),
             SetWakeMode(MonitorGetPrimary(), ddlPriWake.Value),
             SetGentleDim(MonitorGetPrimary(), chkPriGentle.Value),
             CommitBrowserTab(),
+            NeverDim.SetShare(chkShareNever.Value),
             ZoneDimming.ApplyAndSave(),
             PanelZones.ApplyAndSave(),
             TaskbarDimming.ApplyAndSave(),
@@ -4971,6 +5787,7 @@ OpenSettingsGui(initialTab := 0) {
         SetTimer(PollHoverTooltip, 80)
         SyncSettingsLiveRefreshTimer()
         SetTimer(SyncSettingsLiveRefreshTimer, 1000)
+        SetTimer(StatsTabLiveTick, 1000)    ; Stats tab numbers (armed after Show, like the timers above)
 } catch as err {
         try DebugLogEvent(Format("OpenSettingsGui error: {} ({}:{})", err.Message, err.File, err.Line), "ERROR")
         MsgBox(Format("OpenSettingsGui failed:`n{}`n{}:{}", err.Message, err.File, err.Line), "OLED Engine", "Icon!")
@@ -5293,7 +6110,7 @@ MakeExtraMonitorHdrClickCallback(monIdx, swCtrl, statusCtrl) {
 }
 
 ToggleMonitorHdrFromSwitch(monIdx, swCtrl, statusCtrl) {
-    global isTogglingHdr
+    global isTogglingHdr, SettingsGui
     if isTogglingHdr {
         return
     }
@@ -5311,6 +6128,9 @@ ToggleMonitorHdrFromSwitch(monIdx, swCtrl, statusCtrl) {
             SetupTrayMenu()
         }
         SyncLiveHdrIndicators()
+        if IsObject(SettingsGui) {
+            BackdropCheckMonitorNow(SettingsGui.Hwnd, true)
+        }
     } finally {
         isTogglingHdr := false
     }
@@ -6119,10 +6939,14 @@ ApplyTrayMenuColor() {
 }
 
 ToggleActiveHdrSdrSwitch(*) {
+    global SettingsGui
     nowHdr := SetWindowsPrimaryHdrState(!QueryWindowsPrimaryHdrState())
     SaveSettingsToScript()
     SetupTrayMenu()
     SyncLiveHdrIndicators()
+    if IsObject(SettingsGui) {
+        BackdropCheckMonitorNow(SettingsGui.Hwnd, true)
+    }
     RefreshStatsGuiFields()
     return nowHdr
 }
@@ -6145,6 +6969,8 @@ SyncSettingsLiveRefreshTimer(*) {
         return
     }
     try {
+    }
+    try {
         CareUiRefs["hoursTxt"].Text := "Active time since refresh: " FormatDuration(oledActiveMsSinceRefresh)
     }
 }
@@ -6154,8 +6980,10 @@ CloseSettingsGui(*) {
     try NeverDim.CloseDlg()
     global SettingsGui, SettingsTabsCtrl, SettingsTabDefaultBanner, SettingsTabTipMap, GroupTitleTips, HdrSwitchMap, CareUiRefs
     global SettingsApplyBtn, SettingsHintCtrl, SettingsLastBannerText, isDraggingTrayRow, dragTraySourceRow, lastHoveredKey
-    global LiveStatusRefs, lastIconEnforceTick, LiveCountdownRedMap
+    global LiveStatusRefs, lastIconEnforceTick, LiveCountdownRedMap, LiveMutedMap, DebugLogChkCtrl
+    DebugLogChkCtrl := ""
     StopLiveStatusTimer()
+    SetTimer(StatsTabLiveTick, 0)
     SetTimer(SyncLiveHdrIndicators, 0)
     SetTimer(SyncSettingsLiveRefreshTimer, 0)
     if isDraggingTrayRow {
@@ -6168,6 +6996,7 @@ CloseSettingsGui(*) {
     GroupTitleTips := []
     LiveStatusRefs := []
     LiveCountdownRedMap := Map()
+    LiveMutedMap := Map()
     HdrSwitchMap := Map()
     CareUiRefs := Map()
     SettingsTabsCtrl := ""
@@ -6181,6 +7010,7 @@ CloseSettingsGui(*) {
     SettingsLastBannerText := ""
     ToolTip()
     if IsObject(SettingsGui) {
+BackdropSetCachedMode(SettingsGui.Hwnd, "")
         try SettingsGui.Destroy()
     }
     SettingsGui := ""
@@ -6806,6 +7636,93 @@ ShowOledCareStatus(*) {
     ShowWithFade(g, "AutoSize Center")
 }
 
+; Settings > Stats tab: the numbers tick once a second, but only while Settings is open, on screen (not minimized / hidden) and
+; showing the Stats tab. Anywhere else the timer does nothing. Text is only written when it changed.
+RegisterStatsTabLive(tabIdx, pri1, pri2, pri3, pri4, secRows) {
+    global StatsTabRefs
+    StatsTabRefs := {tab: tabIdx, pri1: pri1, pri2: pri2, pri3: pri3, pri4: pri4, rows: secRows}
+}
+
+; Stats tab "Reset" for the extra monitors: choice 1 = all of them, choice 2.. = one monitor from the list (no drop-down = all).
+StatsResetExtraChoice(ddl, idxList) {
+    sel := IsObject(ddl) ? ddl.Value : 1
+    if (sel <= 1 || sel - 1 > idxList.Length) {
+        ResetMonitor2PlusStats()
+    } else {
+        ResetExtraMonitorStats(idxList[sel - 1])
+    }
+}
+
+StatsExtraRowText(idx) {
+    if (STATS_TEST_FAKE_MONITORS > 1) {    ; layout test: worst-case long sample text
+        return "Monitor " idx "   Dimmed 99d 23h 59m 59s  |  Active 99d 23h 59m 59s  |  Triggers 99999  |  Wakes 99999"
+    }
+    m := ExtraMonStatsMap()    ; defined in scripts\OledCare.ahk
+    dim := 0, und := 0, trig := 0, wake := 0
+    if m.Has(idx) {
+        st := m[idx]
+        dim := st.dim, und := st.undim, trig := st.trig, wake := st.wake
+    }
+    return "Monitor " idx "   Dimmed " FormatDuration(dim) "  |  Active " FormatDuration(und) "  |  Triggers " trig "  |  Wakes " wake
+}
+
+StatsSetText(ctrl, txt) {
+    try {
+        if (ctrl.Text != txt) {
+            ctrl.Text := txt
+        }
+    }
+}
+
+StatsTabLiveTick(*) {
+    try {
+        StatsTabLiveTickBody()
+    } catch as err {
+        try DebugLogEvent(Format("Stats tab live update error: {} ({}:{})", err.Message, err.File, err.Line), "ERROR")
+    }
+}
+
+StatsTabLiveTickBody() {
+    global SettingsGui, SettingsTabsCtrl, StatsTabRefs, oledActiveMsSinceRefresh, scriptStartTick
+    global primaryDimmedMs, primaryUndimmedMs, secondaryDimmedMs, secondaryUndimmedMs
+    global primaryWakeCount, secondaryWakeCount, primaryDimBlackoutTriggers, secondaryDimBlackoutTriggers
+    if (!IsObject(SettingsGui) || !IsObject(StatsTabRefs)) {
+        SetTimer(StatsTabLiveTick, 0)
+        return
+    }
+    try {
+        if (WinGetMinMax("ahk_id " SettingsGui.Hwnd) = -1 || !DllCall("IsWindowVisible", "Ptr", SettingsGui.Hwnd, "Int")) {
+            return
+        }
+    } catch {
+        return
+    }
+    curTab := 0
+    try curTab := SettingsTabsCtrl.Value
+    if (curTab != StatsTabRefs.tab) {
+        return
+    }
+    StatsTabFillLabels()
+}
+
+StatsTabFillLabels() {
+    global StatsTabRefs, oledActiveMsSinceRefresh, scriptStartTick
+    global primaryDimmedMs, primaryUndimmedMs, primaryWakeCount, primaryDimBlackoutTriggers
+    if !IsObject(StatsTabRefs) {
+        return
+    }
+    r := StatsTabRefs
+    StatsSetText(r.pri1, "Dimmed / Blackout: " FormatDuration(primaryDimmedMs) "  |  Active: " FormatDuration(primaryUndimmedMs))
+    StatsSetText(r.pri2, "Dim / Blackout Triggers: " primaryDimBlackoutTriggers "  |  Wakes: " primaryWakeCount)
+    StatsSetText(r.pri3, "Active time since refresh: " FormatDuration(oledActiveMsSinceRefresh))
+    StatsSetText(r.pri4, "Session uptime: " FormatDuration(A_TickCount - scriptStartTick))
+    for row in r.rows {
+        if (row.idx > 0) {
+            StatsSetText(row.ctrl, StatsExtraRowText(row.idx))
+        }
+    }
+}
+
 RefreshStatsGuiFields(*) {
     global StatsPromptGui, StatsTimerActive, oledActiveMsSinceRefresh, scriptStartTick
     global primaryDimmedMs, primaryUndimmedMs, secondaryDimmedMs, secondaryUndimmedMs
@@ -7062,6 +7979,10 @@ ResumeDimmingNow(*) {
 ; TRAY "PRESETS" SUBMENU - hover to see every saved preset, click one to switch to it (the active one is ticked)
 ; ==============================================================================
 OnTrayIconMsg(wParam, lParam, msg, hwnd) {
+    if (lParam = 0x200) {    ; [tray-state] pointer over the icon: tooltip with the live countdown
+        TrayHoverTip()
+        return
+    }
     ; Right click (0x205) / context menu (0x7B): refresh the ticks and names just before the menu opens. Return nothing so the normal menu still shows.
     if (lParam = 0x205 || lParam = 0x7B) {
         try RefreshTrayPresetsMenu()

@@ -18,11 +18,11 @@
 ; ==============================================================================
 
 IsExcludedProcessRunning() {
-    global cachedExcludedRunning, lastExcludedCheckTick, Excluded_Processes, LiveStatusFast
+    global cachedExcludedRunning, lastExcludedCheckTick, Excluded_Processes, LiveStatusFast, Never_Dim_On_Share
     if PresetNeverDimActive() {
         return true
     }
-    if (Excluded_Processes.Length = 0) {
+    if (Excluded_Processes.Length = 0 && !Never_Dim_On_Share) {    ; [share-never-dim] an empty list no longer skips the screen-share check
         return false
     }
 
@@ -251,7 +251,7 @@ GetBrowserOwnerInfo(exe) {
 ; media session after a pause. Now: paused (5) or stopped (3) counts, and a session that vanishes after having
 ; been seen playing / paused is remembered for 30 minutes.
 ClassifyBrowserContext(snap, monIdx, isFs, isMax) {
-    static lastMediaSeen := Map()
+    static lastMediaSeen := Map(), lastMediaTitle := Map()
     key  := snap.hwnd
     now  := A_TickCount
     pb   := QueryGsmtcPlaybackState(snap.exe)
@@ -264,7 +264,7 @@ ClassifyBrowserContext(snap, monIdx, isFs, isMax) {
         try playing := HasActiveAudioSession(snap.pid, snap.exe)
     }
     if playing {
-        lastMediaSeen[key] := now
+        lastMediaSeen[key] := now, lastMediaTitle[key] := snap.title
         if (full && IsWindowCoveredOnMonitor(snap.hwnd, monIdx)) {
             return "desktop"
         }
@@ -274,14 +274,17 @@ ClassifyBrowserContext(snap, monIdx, isFs, isMax) {
     if !full {
         ; [browser-owner-fix] a paused windowed video (known video-site tab) now counts as paused too
         if ((pb = 5 || pb = 3) && IsKnownVideoTabTitle(snap.title)) {
-            lastMediaSeen[key] := now
+            lastMediaSeen[key] := now, lastMediaTitle[key] := snap.title
             return "movie_paused"
         }
         return ""
     }
 
-    if (pb = 5 || pb = 3) {
-        lastMediaSeen[key] := now
+    ; [paused-fix] A leftover / background media session (paused or stopped) said nothing about THIS maximized window, so a plain
+    ; maximized browser (no video-site tab) showed "video paused". Maximized now needs a video-site tab title or a recent
+    ; real playing; the checks below handle that. Fullscreen still counts as paused.
+    if ((pb = 5 || pb = 3) && (isFs || IsKnownVideoTabTitle(snap.title))) {
+        lastMediaSeen[key] := now, lastMediaTitle[key] := snap.title
         return "movie_paused"
     }
 
@@ -290,13 +293,36 @@ ClassifyBrowserContext(snap, monIdx, isFs, isMax) {
         return "movie_paused"
     }
     ; Maximized only: use it as paused when a video was seen on this window in the last 30 minutes or the tab is a video site
-    if (lastMediaSeen.Has(key) && (now - lastMediaSeen[key]) < 1800000) {
+    ; [closed-tab-fix] ...but only while the window still shows the same page: closing / switching the video tab changes the
+    ; title, and the old memory used to keep the window "paused" for 30 minutes.
+    if (lastMediaSeen.Has(key) && (now - lastMediaSeen[key]) < 1800000 && lastMediaTitle.Has(key) && snap.title = lastMediaTitle[key]) {
         return "movie_paused"
     }
     if IsKnownVideoTabTitle(snap.title) {
         return "movie_paused"
     }
     return ""
+}
+
+; [stuck-fix] True while a known video player program (MPC-HC, VLC, mpv...) is running. Cached 1.5 s.
+IsVideoPlayerProcessRunning() {
+    global Media_Player_Processes
+    static lastTick := 0, lastResult := false
+    if (A_TickCount - lastTick < 1500) {
+        return lastResult
+    }
+    lastTick := A_TickCount
+    lastResult := false
+    for proc in Media_Player_Processes {
+        if (StrLower(proc) = "applicationframehost.exe") {
+            continue
+        }
+        if ProcessExist(proc) {
+            lastResult := true
+            break
+        }
+    }
+    return lastResult
 }
 
 ; Classifies ONE window as seen on ONE monitor.
@@ -339,7 +365,11 @@ ClassifyWindowContext(snap, monIdx) {
             return r
         }
         ; Windowed video: the browser has no fullscreen / maximized video, but while one plays it keeps the display on
-        if (IsDisplayRequestedByApp() && !IsWindowCoveredOnMonitor(snap.hwnd, monIdx)) {
+        ; [stuck-fix] ES_DISPLAY_REQUIRED is system-wide: a video player (MPC-HC...) playing or even paused on another monitor
+        ; made every browser window look like a playing video. Only trust it when the browser has no media session of its own
+        ; (Windows knows nothing about it) and no video player is running that could be the one asking.
+        if (IsDisplayRequestedByApp() && !IsWindowCoveredOnMonitor(snap.hwnd, monIdx)
+            && QueryGsmtcPlaybackState(snap.exe) = 0 && !IsVideoPlayerProcessRunning()) {
             return "movie_playing"
         }
     }
@@ -357,6 +387,10 @@ ClassifyWindowContext(snap, monIdx) {
         ; A windowed player that is not clearly paused but is keeping the display on is playing
         if (IsDisplayRequestedByApp() && !IsWindowExplicitlyPaused(snap.hwnd, snap.exe, snap.title)) {
             return "movie_playing"
+        }
+        ; [paused-fix] a paused player that another window (e.g. a browser you just opened) hides is not a visible paused video
+        if (!isFg && IsWindowCoveredOnMonitor(snap.hwnd, monIdx)) {
+            return "desktop"
         }
         return "movie_paused"
     }
@@ -599,6 +633,12 @@ IsMediaActivelyPlayingRaw(hwnd, pid, exeName, cachedTitle := "") {
     if (st = "playing") {
         return true
     }
+    ; [fullscreen-fix] MPC-HC / MPC-BE without a visible status label (fullscreen): the title-based "silent player" guess
+    ; below would call any loaded file "playing", even when paused. Use the audio / media-session logic instead.
+    exeLowR := StrLower(exeName)
+    if (InStr(exeLowR, "mpc-hc") || InStr(exeLowR, "mpc-be")) {
+        return !IsWindowExplicitlyPaused(hwnd, exeName, title)
+    }
 
     ; Primary: WinRT Global System Media Transport Controls (works when muted or zero volume)
     gsmtcState := QueryGsmtcPlaybackState(exeName)
@@ -776,11 +816,11 @@ IsSilentMediaPlayerActive(hwnd, exeName, title) {
     return false
 }
 
-HasActiveAudioSession(targetPid, targetExe) {
+HasActiveAudioSession(targetPid, targetExe, maxAgeMs := 800) {
     static audioCache := Map()
     cacheKey := targetPid "_" StrLower(targetExe)
     now := A_TickCount
-    if (audioCache.Has(cacheKey) && (now - audioCache[cacheKey].tick) < 800) {
+    if (audioCache.Has(cacheKey) && (now - audioCache[cacheKey].tick) < maxAgeMs) {
         return audioCache[cacheKey].active
     }
     isActive := false
@@ -895,10 +935,17 @@ IsWindowMaximizedOnMonitor(hwnd, monIdx) {
 
 ; Reads the player's own status label ("Playing" / "Paused" / "Stopped", e.g. MPC-HC / MPC-BE). Returns "playing", "paused", "stopped" or "".
 ; This is the most direct and instant signal, so it is checked before any cached system-wide media state.
-GetPlayerStatusText(hwnd) {
+GetPlayerStatusText(hwnd, onlyVisible := true) {
     try {
         for ctrl in WinGetControls("ahk_id " hwnd) {
             if InStr(ctrl, "Static") {
+                ; [fullscreen-fix] MPC-HC / MPC-BE hide their status bar in fullscreen; the hidden label keeps old text
+                ; (e.g. "Paused"), which made a playing fullscreen video look paused. Only read labels that are visible.
+                try {
+                    if (onlyVisible && !DllCall("IsWindowVisible", "Ptr", ControlGetHwnd(ctrl, "ahk_id " hwnd), "Int")) {
+                        continue
+                    }
+                }
                 txt := ControlGetText(ctrl, "ahk_id " hwnd)
                 if (txt = "Paused" || InStr(txt, "Paused")) {
                     return "paused"
@@ -929,7 +976,58 @@ IsWindowExplicitlyPaused(hwnd, exeName, cachedTitle := "") {
         return false
     }
     gsmtc := QueryGsmtcPlaybackState(exeName)
+    ; [fullscreen-fix] MPC-HC / MPC-BE: no visible status label (fullscreen) -> do not trust "Stopped" / stale session data.
+    ; Playing = Windows says so, the display is kept on, or the player has audible audio.
+    exeLow := StrLower(exeName)
+    if (InStr(exeLow, "mpc-hc") || InStr(exeLow, "mpc-be")) {
+        static lastSignalTick := Map()
+        key := hwnd
+        audioOn := false
+        try audioOn := HasActiveAudioSession(WinGetPID("ahk_id " hwnd), exeName, 150)    ; [instant-pause] fresh audio reading (150 ms)
+        ; [instant-pause] the player's own (hidden) status label: "Paused" + no sound = paused right now, no hold
+        hiddenSt := ""
+        try hiddenSt := GetPlayerStatusText(hwnd, false)
+        labelPaused := ((hiddenSt = "paused" || hiddenSt = "stopped") && gsmtc != 4 && !audioOn)
+        if (gsmtc = 4 || audioOn) {
+            lastSignalTick[key] := A_TickCount
+        } else if ((gsmtc = 5 || labelPaused) && lastSignalTick.Has(key)) {
+            lastSignalTick.Delete(key)    ; Windows / the player says "paused" -> no hold, pause is detected at once
+        }
+        ; keep "playing" for 1.5 s after the last signal so a quiet scene does not flip to paused
+        held := lastSignalTick.Has(key) && (A_TickCount - lastSignalTick[key]) < 1500
+        paused := (gsmtc = 5) || labelPaused || !(gsmtc = 4 || audioOn || held)
+        try MpcDebugLog(hwnd, title, st, gsmtc, audioOn, held, paused)
+        return paused
+    }
     return (gsmtc = 5 || gsmtc = 3)
+}
+
+; [mpc-debug] Writes what the pause detection sees for MPC-HC / MPC-BE to the debug log, only when something changes.
+; Look for "MPC signals" lines in the log.
+MpcDebugLog(hwnd, title, st, gsmtc, audioOn, held, paused) {
+    static lastSig := "", lastTick := 0
+    labels := ""
+    try {
+        for ctrl in WinGetControls("ahk_id " hwnd) {
+            if InStr(ctrl, "Static") {
+                vis := 0
+                try vis := DllCall("IsWindowVisible", "Ptr", ControlGetHwnd(ctrl, "ahk_id " hwnd), "Int")
+                txt := ""
+                try txt := ControlGetText(ctrl, "ahk_id " hwnd)
+                txt := SubStr(StrReplace(StrReplace(txt, "`r"), "`n", " "), 1, 30)
+                if (txt != "") {
+                    labels .= ctrl (vis ? "[shown]" : "[hidden]") "='" txt "' "
+                }
+            }
+        }
+    }
+    sig := (paused ? "PAUSED" : "PLAYING") "|st=" st "|gsmtc=" gsmtc "|audio=" audioOn "|held=" held "|" labels
+    if (sig = lastSig || (A_TickCount - lastTick) < 500) {
+        return
+    }
+    lastSig := sig
+    lastTick := A_TickCount
+    try DebugLogEvent("MPC signals: result=" (paused ? "PAUSED" : "PLAYING") " | statusLabel=" (st = "" ? "none" : st) " | mediaSession=" gsmtc " (4=playing 5=paused 3=stopped 0=unknown) | audibleAudio=" (audioOn ? "yes" : "no") " | 4sHold=" (held ? "yes" : "no") " | displayRequested=" (IsDisplayRequestedByApp() ? "yes" : "no") " | title=" SubStr(title, 1, 40) " | labels: " labels)
 }
 
 GetWindowMonitorIndex(hwnd) {
@@ -970,8 +1068,21 @@ GetWindowMonitorIndex(hwnd) {
 
 IsKnownVideoTabTitle(title) {
     ; Whole words only: "Plex" must not match "Complex", "Max" must not match "Maximum", "Kick" must not match "Kickstarter"
-    static pat := "i)(?<![a-z0-9])(YouTube|Twitch|Netflix|Prime Video|Disney\+|Crunchyroll|Plex|Jellyfin|Emby|Vimeo|Kick|Bilibili|Dailymotion|Hulu|Max)(?![a-z0-9])"
-    return RegExMatch(title, pat) > 0
+    static sites := "YouTube|Twitch|Netflix|Prime Video|Disney\+|Crunchyroll|Plex|Jellyfin|Emby|Vimeo|Kick|Bilibili|Dailymotion|Hulu|Max"
+    static pat := "i)(?<![a-z0-9])(" sites ")(?![a-z0-9])"
+    static onlySite := "i)^\s*(" sites ")\s*$"
+    static browserTail := "i)\s+[-\x{2013}\x{2014}]\s+(Brave|Google Chrome|Chromium|Microsoft Edge|Mozilla Firefox|Firefox|Opera GX|Opera|Vivaldi|Arc|Zen)\s*$"
+    if !RegExMatch(title, pat) {
+        return false
+    }
+    ; [home-page-fix] the site's start / browse page is only the site name ("YouTube", "(3) YouTube", "Netflix - Brave"): that is
+    ; not a video, so it must not count as "video paused". A video page has more in the title ("Some video - YouTube").
+    t := RegExReplace(title, browserTail)
+    t := RegExReplace(t, "^\(\d+\)\s*")
+    if RegExMatch(t, onlySite) {
+        return false
+    }
+    return true
 }
 
 IsWindowCoveredOnMonitor(targetHwnd, monIdx) {

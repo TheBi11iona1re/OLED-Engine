@@ -99,6 +99,48 @@ LoadOledCareState() {
         primaryDimBlackoutTriggers   := Integer(IniRead(CareStateIniPath, "Stats", "PrimaryDimBlackoutTriggers", "0"))
         secondaryDimBlackoutTriggers := Integer(IniRead(CareStateIniPath, "Stats", "SecondaryDimBlackoutTriggers", "0"))
     }
+    ; per-monitor stats for the extra monitors (Stats tab shows one row each)
+    Loop 5 {
+        i := A_Index
+        try {
+            d := Integer(IniRead(CareStateIniPath, "Stats", "Mon" i "DimmedMs", "0"))
+            u := Integer(IniRead(CareStateIniPath, "Stats", "Mon" i "UndimmedMs", "0"))
+            tr := Integer(IniRead(CareStateIniPath, "Stats", "Mon" i "Triggers", "0"))
+            w := Integer(IniRead(CareStateIniPath, "Stats", "Mon" i "Wakes", "0"))
+            if (d || u || tr || w) {
+                st := GetExtraMonStat(i)
+                st.dim := d
+                st.undim := u
+                st.trig := tr
+                st.wake := w
+            }
+        }
+    }
+}
+
+; Per-monitor stats of the extra monitors: monitor number -> {dim, undim, trig, wake, was} (ms / counts, was = dimmed on the last tick)
+ExtraMonStatsMap() {
+    static m := Map()    ; lives here (not as a global), so this file works on its own
+    return m
+}
+
+GetExtraMonStat(i) {
+    m := ExtraMonStatsMap()
+    if !m.Has(i) {
+        m[i] := {dim: 0, undim: 0, trig: 0, wake: 0, was: false}
+    }
+    return m[i]
+}
+
+; Same rule the Live Status box uses for "Dimmed": manual dim, or this monitor is in the idle-dimmed set.
+IsExtraMonDimmedNow(i) {
+    global isManualExtraDimOn, manualExtraMonSet, extraMonDimmedSet
+    try {
+        if (GetEffectiveExtraMonAlpha(i) <= 0) {
+            return false
+        }
+    }
+    return (isManualExtraDimOn || manualExtraMonSet.Has(i) || extraMonDimmedSet.Has(i))
 }
 
 SaveOledCareState() {
@@ -115,6 +157,15 @@ SaveOledCareState() {
         IniWrite(primaryDimBlackoutTriggers,   CareStateIniPath, "Stats", "PrimaryDimBlackoutTriggers")
         IniWrite(secondaryDimBlackoutTriggers, CareStateIniPath, "Stats", "SecondaryDimBlackoutTriggers")
     }
+    for i, st in ExtraMonStatsMap() {
+        try {
+            IniWrite(st.dim,   CareStateIniPath, "Stats", "Mon" i "DimmedMs")
+            IniWrite(st.undim, CareStateIniPath, "Stats", "Mon" i "UndimmedMs")
+            IniWrite(st.trig,  CareStateIniPath, "Stats", "Mon" i "Triggers")
+            IniWrite(st.wake,  CareStateIniPath, "Stats", "Mon" i "Wakes")
+        }
+    }
+    try UsageStats.Flush()    ; weekly report history is saved together with the care stats (5 min / exit / resets)
 }
 
 FormatDuration(ms, includeSec := true) {
@@ -135,6 +186,7 @@ FormatDuration(ms, includeSec := true) {
 MarkPixelRefreshed(*) {
     global oledActiveMsSinceRefresh, lastRefreshPromptTick, pendingRefreshReminder
     DebugLogEvent("Pixel refresh marked as done - active-time counter reset (was " FormatDuration(oledActiveMsSinceRefresh) ")")
+    try UsageStats.OnRefresh(oledActiveMsSinceRefresh)    ; weekly report: counts this refresh (before the counter is zeroed)
     oledActiveMsSinceRefresh := 0
     lastRefreshPromptTick    := 0
     pendingRefreshReminder   := false
@@ -168,6 +220,26 @@ ResetMonitor2PlusStats() {
     secondaryUndimmedMs          := 0
     secondaryWakeCount           := 0
     secondaryDimBlackoutTriggers := 0
+    for i, st in ExtraMonStatsMap() {
+        st.dim := 0
+        st.undim := 0
+        st.trig := 0
+        st.wake := 0
+    }
+    SaveOledCareState()
+    RefreshStatsGuiFields()
+}
+
+; Resets one additional monitor (2-5). Monitor 1 and the other extra monitors are not touched.
+ResetExtraMonitorStats(idx) {
+    m := ExtraMonStatsMap()
+    if m.Has(idx) {
+        stat := m[idx]
+        stat.dim   := 0
+        stat.undim := 0
+        stat.trig  := 0
+        stat.wake  := 0
+    }
     SaveOledCareState()
     RefreshStatsGuiFields()
 }
@@ -191,6 +263,7 @@ TickOledCare() {
     lastOledCareTick := now
 
     if (isSessionLocked || delta <= 0 || delta > 10000) {
+        try UsageStats.BreakStreaks()    ; weekly report: a lock / sleep ends the "continuous active" stretch
         return
     }
 
@@ -201,6 +274,8 @@ TickOledCare() {
         primaryWakeCount += 1
     }
     wasPrimaryDimOrBlackoutStat := isPrimaryDimOrBlackoutNow
+    ; Weekly report (scripts\UsageStats.ahk): memory only, no timer, no disk. 0 active / 1 idle dim / 2 manual dim / 3 manual blackout
+    try UsageStats.Tick(MonitorGetPrimary(), isManualBlackoutOn ? 3 : (isManualPrimaryDimOn ? 2 : (isPrimaryDimOrBlackoutNow ? 1 : 0)), delta)
 
     if isPrimaryDimOrBlackoutNow {
         primaryDimmedMs += delta
@@ -222,6 +297,29 @@ TickOledCare() {
             secondaryDimmedMs += delta
         } else {
             secondaryUndimmedMs += delta
+        }
+
+        ; per-monitor stats (one Stats-tab row per extra monitor)
+        priIdx := MonitorGetPrimary()
+        Loop GetDetectedMonitorCount() {
+            i := A_Index
+            if (i = priIdx) {
+                continue
+            }
+            st := GetExtraMonStat(i)
+            dimNow := IsExtraMonDimmedNow(i)
+            if (dimNow && !st.was) {
+                st.trig += 1
+            } else if (!dimNow && st.was) {
+                st.wake += 1
+            }
+            st.was := dimNow
+            try UsageStats.Tick(i, dimNow ? ((isManualExtraDimOn || manualExtraMonSet.Has(i)) ? 2 : 1) : 0, delta)
+            if dimNow {
+                st.dim += delta
+            } else {
+                st.undim += delta
+            }
         }
     } else {
         wasSecondaryDimStat := false

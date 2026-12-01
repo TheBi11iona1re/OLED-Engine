@@ -3,6 +3,13 @@
 ; scripts\TaskbarDimming.ahk  -  Windows taskbar dimming for OLED Engine
 ; ------------------------------------------------------------------------------
 ; Makes the Windows taskbar (Shell_TrayWnd on the primary monitor, Shell_SecondaryTrayWnd on
+; the other monitors) dimmer on the monitors you enable, in one of two styles (Settings > OLED Care > "Style"):
+;   Transparent - the taskbar window itself becomes see-through (the original behaviour).
+;   Darken      - a black, click-through layer sits on top of the taskbar, so it gets darker whatever is behind it
+;                 (useful with a bright wallpaper, where see-through would not dim anything).
+; Both styles share the same Dim level slider, hover / fullscreen / auto-hide / lock handling and settings.
+; (The text below describes the Transparent style.)
+; Makes the Windows taskbar (Shell_TrayWnd on the primary monitor, Shell_SecondaryTrayWnd on
 ; the other monitors) see-through on the monitors you enable. The dim level is how INVISIBLE the
 ; taskbar becomes (0% = untouched, 100% = fully see-through), so the Windows logo, pinned icons,
 ; tray and clock all fade together. No overlay window is used any more.
@@ -21,6 +28,7 @@ class TaskbarDimming {
     static Enabled  := false
     static Percent  := 60            ; 0-100, 100 = taskbar fully see-through
     static Monitors := "all"         ; "all" or a list such as "1,3"
+    static Style    := "transparent" ; "transparent" (see-through taskbar) or "darken" (black layer over the taskbar)
 
     ; ---- tuning ---------------------------------------------------------------
     static TICK_MS         := 33     ; fade / hover poll
@@ -28,6 +36,8 @@ class TaskbarDimming {
     static HOVER_RELEASE_MS := 350   ; taskbar stays fully visible this long after the mouse leaves
     static FADE_OUT_MS     := 120    ; see-through -> fully visible (mouse arrives)
     static FADE_IN_MS      := 450    ; fully visible -> see-through (mouse left)
+    static FAST_TICK_MS    := 10     ; poll rate while an auto-hidden taskbar is sliding (Darken style follows it)
+    static FAST_HOLD_MS    := 500    ; stay on the fast poll this long after the taskbar last moved
 
     ; ---- runtime --------------------------------------------------------------
     static States   := Map()         ; taskbar hwnd -> state object
@@ -35,6 +45,8 @@ class TaskbarDimming {
     static Ui       := 0             ; Settings-window controls (only while the window is open)
     static lastSync := 0
     static running  := false
+    static moveTick := 0             ; last time a taskbar was seen moving / resizing (auto-hide slide)
+    static curPeriod := 33           ; poll period currently set on the timer
     static DdlTipFn := 0
     static WdPid    := 0             ; process id of scripts\TaskbarWatchdog.ahk while it runs
     static AutoHideOn := false       ; Windows' own taskbar auto-hide is on (a slid-away bar keeps its fade state; hover still brightens it)
@@ -97,6 +109,8 @@ class TaskbarDimming {
             this.Percent := IsNumber(p) ? Max(0, Min(100, Integer(p))) : 60
             m := Trim(IniRead(IniPath, "TaskbarDim", "Monitors", "all"))
             this.Monitors := (m = "") ? "all" : m
+            sty := StrLower(Trim(IniRead(IniPath, "TaskbarDim", "Style", "transparent")))
+            this.Style := (sty = "darken") ? "darken" : "transparent"
         }
     }
 
@@ -105,6 +119,7 @@ class TaskbarDimming {
         try IniWrite(this.Enabled ? 1 : 0, IniPath, "TaskbarDim", "Enabled")
         try IniWrite(this.Percent,         IniPath, "TaskbarDim", "Percent")
         try IniWrite(this.Monitors,        IniPath, "TaskbarDim", "Monitors")
+        try IniWrite(this.Style,           IniPath, "TaskbarDim", "Style")
     }
 
     ; Starts / stops the timer to match the current settings.
@@ -115,6 +130,7 @@ class TaskbarDimming {
         if (this.Enabled && this.Percent > 0) {
             this.lastSync := 0
             this.running := true
+            this.curPeriod := this.TICK_MS
             SetTimer(this.TimerFn, this.TICK_MS)
             this.StartWatchdog()
         } else {
@@ -167,22 +183,24 @@ class TaskbarDimming {
                 sel := n + 2
             }
         }
-        ui.chk  := g.AddCheckbox("x" lay.ix " y" y " w" lay.colW " Checked" (this.Enabled ? 1 : 0), "Dim the taskbar")
+        ui.chk  := g.AddCheckbox("x" lay.ix " y" y " w150 Checked" (this.Enabled ? 1 : 0), "Dim the taskbar")
+        ui.sty  := g.AddDDL("x" (lay.ix + 154) " y" (y - 2) " w" (lay.colW - 154) " r2 Choose" (this.Style = "darken" ? 2 : 1), ["Style: Transparent", "Style: Darken"])
         ui.auto := g.AddCheckbox("x" lay.c2x " y" y " w" lay.colW " Checked" (autoHideOn ? 1 : 0), "Auto-hide the taskbar in Windows")
         ui.lbl  := g.AddText("x" lay.ix " y" (y + 32) " w72 +0x100", "Dim level")
         ui.sld  := g.AddSlider("x" (lay.ix + 74) " y" (y + 30) " w" (lay.colW - 74 - 50) " NoTicks ToolTip +AltSubmit Range0-100", this.Percent)
         ui.pct  := g.AddText("x" (lay.ix + lay.colW - 46) " y" (y + 32) " w46 +0x100", this.Percent "%")
         ui.lblM := g.AddText("x" lay.c2x " y" (y + 32) " w74 +0x100", "Monitors")
         ui.ddl  := g.AddDDL("x" (lay.c2x + 76) " y" (y + 29) " w" (lay.colW - 76) " r8 Choose" sel, items)
-        for c in [ui.chk, ui.auto, ui.lbl, ui.sld, ui.pct, ui.lblM, ui.ddl] {
+        for c in [ui.chk, ui.sty, ui.auto, ui.lbl, ui.sld, ui.pct, ui.lblM, ui.ddl] {
             StyleControlTheme(c, darkMode)
         }
-        RegisterTip(ui.chk, "Makes the Windows taskbar (including the Windows logo) see-through. It becomes fully visible while your mouse is over it and while a game or video is fullscreen. Also works with 'Auto-hide the taskbar': it brightens while you hover it after it slides in, and dims again when you leave.")
-        RegisterTip(ui.sld, "How see-through the taskbar gets. 0% = normal, 100% = invisible (shows whatever is behind it, so a black wallpaper gives pure black OLED pixels).")
+        RegisterTip(ui.chk, "Dims the Windows taskbar (including the Windows logo). See 'Style' for how. It becomes fully visible while your mouse is over it and while a game or video is fullscreen. Also works with 'Auto-hide the taskbar': it brightens while you hover it after it slides in, and dims again when you leave.")
+        RegisterTip(ui.sld, "How strongly the taskbar is dimmed (both styles). 0% = normal, 100% = Transparent: invisible (shows whatever is behind it, so a black wallpaper gives pure black OLED pixels); Darken: pure black.")
+        RegisterTip(ui.sty, "Transparent: the taskbar becomes see-through (best with a dark wallpaper). Darken: a black layer is put over the taskbar so it gets darker no matter what the wallpaper looks like (best with a bright wallpaper). The Dim level slider works for both.")
         RegisterTip(ui.ddl, "Which monitor's taskbar gets dimmed.")
 
         ; The two toggles are independent: both on = the auto-hidden taskbar appears at the dim level.
-        sync := (*) => SetControlsEnabled([ui.lbl, ui.sld, ui.pct, ui.lblM, ui.ddl], !!ui.chk.Value)
+        sync := (*) => SetControlsEnabled([ui.sty, ui.lbl, ui.sld, ui.pct, ui.lblM, ui.ddl], !!ui.chk.Value)
         ui.chk.OnEvent("Click", (*) => (sync(), MarkSettingsDirty(), this.Preview()))
         ui.auto.OnEvent("Click", (*) => (sync(), this.Preview()))
         ui.sld.OnEvent("Change", (*) => (
@@ -192,6 +210,7 @@ class TaskbarDimming {
             this.Preview()
         ))
         ui.ddl.OnEvent("Change", (*) => (MarkSettingsDirty(), this.Preview()))
+        ui.sty.OnEvent("Change", (*) => (MarkSettingsDirty(), this.Preview()))
         ui.ddl.OnCommand(7, (*) => this.StartDdlTip())     ; CBN_DROPDOWN: list opened
         ui.ddl.OnCommand(8, (*) => this.StopDdlTip())      ; CBN_CLOSEUP: list closed
         ; A themed checkbox can repaint itself with Windows' plain tick right after a click; repaint a moment later.
@@ -290,6 +309,12 @@ class TaskbarDimming {
     static ReadUi(ui) {
         this.Enabled := !!ui.chk.Value
         this.Percent := Max(0, Min(100, Integer(ui.sld.Value)))
+        newStyle := (ui.sty.Value = 2) ? "darken" : "transparent"
+        if (newStyle != this.Style) {
+            this.Style := newStyle
+            this.DestroyAll()              ; undo the old style completely; the new one is applied on the next sync
+            this.lastSync := 0
+        }
         v := ui.ddl.Value
         if (v <= 1) {
             this.Monitors := "all"
@@ -384,6 +409,11 @@ class TaskbarDimming {
             il := Max(tl, ml), it := Max(tt, mt), ir := Min(tr, mr), ib := Min(tb, mb)
             iw := ir - il, ih := ib - it
             slidAway := (iw < 6 || ih < 6 || !DllCall("IsWindowVisible", "Ptr", hwnd, "Int"))
+            rk := il "," it "," iw "," ih
+            if (rk != st.rect) {               ; the taskbar moved (auto-hide slide): poll faster so the Darken layer keeps up
+                st.rect := rk
+                this.moveTick := now
+            }
 
             hovering := (cx >= il && cx < ir && cy >= it && cy < ib)
             ; The focused window is the taskbar itself or a flyout (Start, tray overflow, jump list) touching this taskbar.
@@ -416,6 +446,11 @@ class TaskbarDimming {
                 }
             }
 
+            if (this.Style = "darken") {
+                this.ApplyDarken(hwnd, st, il, it, iw, ih, slidAway)
+                continue
+            }
+
             if (st.cur <= 0) {
                 if (st.applied != -1) {
                     this.RestoreTaskbar(hwnd)      ; back to completely normal (layered style removed again)
@@ -430,6 +465,16 @@ class TaskbarDimming {
                 try WinSetTransparent(alpha, "ahk_id " hwnd)
                 st.applied := alpha
             }
+        }
+        this.AdaptPeriod(now)
+    }
+
+    ; Fast poll (about every 10 ms) only while the Darken style has an auto-hide slide to follow, normal 33 ms otherwise.
+    static AdaptPeriod(now) {
+        want := (this.Style = "darken" && this.AutoHideOn && (now - this.moveTick) < this.FAST_HOLD_MS) ? this.FAST_TICK_MS : this.TICK_MS
+        if (want != this.curPeriod && this.TimerFn) {
+            this.curPeriod := want
+            SetTimer(this.TimerFn, want)
         }
     }
 
@@ -470,6 +515,7 @@ class TaskbarDimming {
             this.States[hwnd] := {
                 mon: [l, t, r, b], monIdx: monIdx,
                 cur: 0, applied: -1,               ; applied = -1: the taskbar is untouched
+                rect: "", ov: 0, ovHwnd: 0, ovAlpha: -1, ovShown: false, ovRect: "",    ; Darken style: the black layer over this taskbar
                 clearUntil: 0, lastTick: A_TickCount
             }
         }
@@ -561,6 +607,62 @@ class TaskbarDimming {
                 this.RestoreTaskbar(hwnd)
                 st.applied := -1
             }
+            this.HideOverlay(st)
+        }
+    }
+
+    ; ==========================================================================
+    ; Darken style: a black click-through layer directly above the taskbar
+    ; ==========================================================================
+    ; st.cur (0..255) is the layer's opacity, so it fades in / out with exactly the same hover, fullscreen and auto-hide
+    ; rules as the Transparent style. The layer follows the visible part of the taskbar and is kept just above it in the
+    ; z-order (checked every tick, so it is put back if Windows raises the taskbar). Flyouts such as Start stay above it.
+    static ApplyDarken(hwnd, st, il, it, iw, ih, slidAway) {
+        if (st.applied != -1) {                ; never leave the taskbar see-through while in this style
+            this.RestoreTaskbar(hwnd)
+            st.applied := -1
+        }
+        if (st.cur <= 0 || slidAway) {
+            this.HideOverlay(st)
+            return
+        }
+        if !st.ov {
+            g := Gui("-Caption +ToolWindow +AlwaysOnTop +E0x08000020 -DPIScale")    ; no-activate + click-through
+            g.BackColor := "000000"
+            st.ov := g
+            st.ovHwnd := g.Hwnd
+            st.ovAlpha := -1
+            st.ovShown := false
+            st.ovRect := ""
+        }
+        a := Max(1, Min(255, st.cur))
+        if (a != st.ovAlpha) {
+            try WinSetTransparent(a, "ahk_id " st.ovHwnd)
+            st.ovAlpha := a
+        }
+        rectKey := il "," it "," iw "," ih
+        prev := DllCall("GetWindow", "Ptr", hwnd, "UInt", 3, "Ptr")        ; GW_HWNDPREV: the window just above the taskbar
+        if (prev = st.ovHwnd) {
+            if (!st.ovShown || rectKey != st.ovRect) {
+                ; SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW
+                DllCall("SetWindowPos", "Ptr", st.ovHwnd, "Ptr", 0, "Int", il, "Int", it, "Int", iw, "Int", ih, "UInt", 0x54)
+                st.ovShown := true
+                st.ovRect := rectKey
+            }
+        } else {
+            ; slot the layer in directly above the taskbar (HWND_TOPMOST when the taskbar is the top window)
+            after := prev ? prev : -1
+            DllCall("SetWindowPos", "Ptr", st.ovHwnd, "Ptr", after, "Int", il, "Int", it, "Int", iw, "Int", ih, "UInt", 0x50)
+            st.ovShown := true
+            st.ovRect := rectKey
+        }
+    }
+
+    static HideOverlay(st) {
+        if (st.ov && st.ovShown) {
+            DllCall("ShowWindow", "Ptr", st.ovHwnd, "Int", 0)
+            st.ovShown := false
+            st.ovRect := ""
         }
     }
 
@@ -586,6 +688,10 @@ class TaskbarDimming {
         this.States.Delete(hwnd)
         if (st.applied != -1) {
             this.RestoreTaskbar(hwnd)
+        }
+        if st.ov {
+            try st.ov.Destroy()
+            st.ov := 0
         }
     }
 

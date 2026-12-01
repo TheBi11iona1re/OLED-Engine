@@ -232,14 +232,18 @@ RunIconHideLogic(now) {
 }
 
 SetDesktopIconsTarget(visible) {
-    global areDesktopIconsHidden, targetIconAlpha, currentIconAlpha, activeIconFadeStep, Icon_Fade_Ms, lastDesktopIconActiveTick
+    global areDesktopIconsHidden, targetIconAlpha, currentIconAlpha, activeIconFadeStep, Icon_Fade_Ms, lastDesktopIconActiveTick, iconFadeTimerFn
 
     if (!visible && IsDesktopHoldActive(A_TickCount)) {
         lastDesktopIconActiveTick := A_TickCount
         return
     }
 
-      areDesktopIconsHidden := !visible
+    if (visible) {
+        lastDesktopIconActiveTick := A_TickCount
+    }
+
+    areDesktopIconsHidden := !visible
     if !visible {
         try StartCursorWatchdog()
     }

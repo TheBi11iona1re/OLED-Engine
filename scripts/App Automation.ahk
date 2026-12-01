@@ -22,6 +22,10 @@ global PendingTriggerName    := ""
 global ActionDeadline        := 0
 global ClosedAppsMap         := Map()
 global PickerTipState        := Map()
+global GaIconCache           := Map()   ; exe name (lower case) -> small icon handle, filled once per game
+global GaIconPathMem         := Map()   ; exe name (lower case) -> last known full path (also saved in [IconPaths])
+global GaStatusIconGame      := ""      ; game the status icon currently shows ("" = none)
+global GaStatusIconShown     := false
 
 if (A_LineFile = A_ScriptFullPath) {
     StandaloneGui := Gui("+Resize +MinSize554x620", "Display & Game Automation")
@@ -43,7 +47,7 @@ StartGameAutomation() {
 }
 
 InitGameAutomation(TargetGui, TabControl, TabName := "Automation") {
-    global AutoCfg, DraftCfg, AutoUI
+    global AutoCfg, DraftCfg, AutoUI, GaStatusIconGame
 
     if (AutoCfg.Count = 0) {
         LoadAutomationConfig()
@@ -80,6 +84,11 @@ InitGameAutomation(TargetGui, TabControl, TabName := "Automation") {
 
     AutoUI["TxtCountdown"] := TargetGui.AddText("x252 y+2 w272 h16 Right +0x100 +0x200 -Wrap", GetCountdownStatusText())
     GaStyle(AutoUI["TxtCountdown"], dark, true)
+
+    ; Small icon of the running trigger game, at the right end of the status line (hidden until Game Mode is active)
+    AutoUI["PicGame"] := TargetGui.AddText("x502 y43 w22 h22 +0x3 Hidden", "")
+    GaStatusIconGame := ""
+    GaSyncStatusIcon()
 
     ; --- NVIDIA Profile Inspector & .nip Paths ---
     AutoUI["BoxNpi"] := GaSectionBox(TargetGui, 28, 102, 496, 144, "NVIDIA Profile Inspector && G-Sync Profiles", dark)
@@ -120,37 +129,43 @@ InitGameAutomation(TargetGui, TabControl, TabName := "Automation") {
     GaTip(AutoUI["EdtNipOn"], tipOn)
     GaTip(AutoUI["BtnGuide"], "Open a step-by-step guide on creating G-Sync OFF and G-Sync ON .nip profiles in NVIDIA Profile Inspector.")
 
-    ; --- Dual Lists: Trigger Games (Left) & Per-Game Close/Reopen Apps (Right) ---
+; --- Dual Lists: Trigger Games (Left) & Per-Game Close/Reopen Apps (Right) ---
     AutoUI["BoxGames"] := GaSectionBox(TargetGui, 28, 254, 244, 202, DraftCfg["GsyncEnabled"] ? "Trigger Games (G-Sync OFF)" : "Trigger Games", dark)
     AutoUI["LbGames"]        := TargetGui.AddListBox("x40 y276 w220 h140 Sort +VScroll", DraftCfg["TriggerGames"])
-    AutoUI["BtnPickGame"]    := TargetGui.AddButton("x40 y422 w88 h25", "Running...")
-    AutoUI["BtnAddGameFile"] := TargetGui.AddButton("x132 y422 w66 h25", "Add...")
-    AutoUI["BtnRemGame"]     := TargetGui.AddButton("x202 y422 w58 h25", "Remove")
+    AutoUI["BtnPickGame"]    := TargetGui.AddButton("x34 y422 w72 h25", "Running...")
+    AutoUI["BtnAddGameFile"] := TargetGui.AddButton("x108 y422 w48 h25", "Add...")
+    AutoUI["BtnRemGame"]     := TargetGui.AddButton("x158 y422 w58 h25", "Remove")
+    AutoUI["BtnResetGames"]  := TargetGui.AddButton("x218 y422 w48 h25", "Reset")
 
     AutoUI["LbGames"].OnEvent("Change", OnTriggerGameSelected)
     AutoUI["LbGames"].OnEvent("DoubleClick", OnTriggerGameSelected)
     AutoUI["BtnPickGame"].OnEvent("Click", (*) => OpenProcessPicker("TriggerGames"))
     AutoUI["BtnAddGameFile"].OnEvent("Click", (*) => AddExeFromFile("TriggerGames"))
     AutoUI["BtnRemGame"].OnEvent("Click", (*) => RemoveSelectedTriggerGame())
+    AutoUI["BtnResetGames"].OnEvent("Click", (*) => ResetAllTriggerGames())
 
     AutoUI["BoxApps"] := GaSectionBox(TargetGui, 280, 254, 244, 202, "Close on Start / Reopen on Exit", dark)
     AutoUI["LbApps"]        := TargetGui.AddListBox("x292 y276 w220 h140 Sort +VScroll", [])
-    AutoUI["BtnPickApp"]    := TargetGui.AddButton("x292 y422 w88 h25", "Running...")
-    AutoUI["BtnAddAppFile"] := TargetGui.AddButton("x384 y422 w66 h25", "Add...")
-    AutoUI["BtnRemApp"]     := TargetGui.AddButton("x454 y422 w58 h25", "Remove")
+    AutoUI["BtnPickApp"]    := TargetGui.AddButton("x286 y422 w72 h25", "Running...")
+    AutoUI["BtnAddAppFile"] := TargetGui.AddButton("x360 y422 w48 h25", "Add...")
+    AutoUI["BtnRemApp"]     := TargetGui.AddButton("x410 y422 w58 h25", "Remove")
+    AutoUI["BtnResetApps"]  := TargetGui.AddButton("x470 y422 w48 h25", "Reset")
 
     AutoUI["BtnPickApp"].OnEvent("Click", (*) => OpenProcessPicker("CloseApps"))
     AutoUI["BtnAddAppFile"].OnEvent("Click", (*) => AddExeFromFile("CloseApps"))
     AutoUI["BtnRemApp"].OnEvent("Click", (*) => RemoveSelectedGameApp())
+    AutoUI["BtnResetApps"].OnEvent("Click", (*) => ResetAllGameApps())
 
     for c in [
-        AutoUI["LbGames"], AutoUI["BtnPickGame"], AutoUI["BtnAddGameFile"], AutoUI["BtnRemGame"],
-        AutoUI["LbApps"], AutoUI["BtnPickApp"], AutoUI["BtnAddAppFile"], AutoUI["BtnRemApp"]
+        AutoUI["LbGames"], AutoUI["BtnPickGame"], AutoUI["BtnAddGameFile"], AutoUI["BtnRemGame"], AutoUI["BtnResetGames"],
+        AutoUI["LbApps"], AutoUI["BtnPickApp"], AutoUI["BtnAddAppFile"], AutoUI["BtnRemApp"], AutoUI["BtnResetApps"]
     ] {
         GaStyle(c, dark)
     }
     GaTip(AutoUI["LbGames"], "Click or select a trigger game to view and edit the apps closed/reopened for that game.")
+    GaTip(AutoUI["BtnResetGames"], "Clear all trigger games and their linked app lists. Click Apply in OLED Engine to save.")
     GaTip(AutoUI["LbApps"], "Apps closed on start and reopened on exit for the currently selected trigger game. Click Apply in OLED Engine to save.")
+    GaTip(AutoUI["BtnResetApps"], "Clear all apps in the Close on Start / Reopen on Exit list for the selected game. Click Apply in OLED Engine to save.")
 
     ; --- Exit Grace Delay & Manual Test Buttons ---
     AutoUI["BoxTiming"] := GaSectionBox(TargetGui, 28, 464, 496, 60, "Timing && Manual Test", dark)
@@ -186,10 +201,10 @@ InitGameAutomation(TargetGui, TabControl, TabName := "Automation") {
         AutoUI["TxtGuideHint"], AutoUI["BtnGuide"]
     ]
 
-    AutoUI["LinkedControls"] := [
+ AutoUI["LinkedControls"] := [
         AutoUI["ChkGsync"],
-        AutoUI["LbGames"], AutoUI["BtnPickGame"], AutoUI["BtnAddGameFile"], AutoUI["BtnRemGame"],
-        AutoUI["LbApps"], AutoUI["BtnPickApp"], AutoUI["BtnAddAppFile"], AutoUI["BtnRemApp"],
+        AutoUI["LbGames"], AutoUI["BtnPickGame"], AutoUI["BtnAddGameFile"], AutoUI["BtnRemGame"], AutoUI["BtnResetGames"],
+        AutoUI["LbApps"], AutoUI["BtnPickApp"], AutoUI["BtnAddAppFile"], AutoUI["BtnRemApp"], AutoUI["BtnResetApps"],
         AutoUI["LblDelay"], AutoUI["EdtDelay"], AutoUI["UdDelay"], AutoUI["BtnTestOff"], AutoUI["BtnTestOn"]
     ]
 
@@ -408,6 +423,7 @@ GaResizeAutomation(guiW, guiH) {
         if AutoUI.Has("TxtCountdown") {
             AutoUI["TxtCountdown"].Move(252,, rightEdge - 252)
         }
+        GaPlaceStatusIcon()
         if AutoUI.Has("TxtAdminWarn") {
             AutoUI["TxtAdminWarn"].Move(28, timingY + 68, contentW)
         }
@@ -424,20 +440,26 @@ GaResizeAutomation(guiW, guiH) {
         AutoUI["TxtGuideHint"].Move(,, contentW - 164)
         AutoUI["BtnGuide"].Move(rightEdge - 144)
 
-        AutoUI["BoxGames"].Move(,, colW, listBoxH)
-        AutoUI["LbGames"].Move(,, colW - 24, listH)
+    innerW := colW - 24
+        btnRowW := colW - 12
+        resetW := 48
         remW := 58
-        addW := 66
-        pickW := Max(76, (colW - 24) - remW - addW - 8)
-        AutoUI["BtnPickGame"].Move(, listBtnY, pickW)
-        AutoUI["BtnAddGameFile"].Move(40 + pickW + 4, listBtnY, addW)
-        AutoUI["BtnRemGame"].Move(40 + pickW + addW + 8, listBtnY, remW)
+        addW := 48
+        pickW := Max(72, btnRowW - resetW - remW - addW - 6)
+
+        AutoUI["BoxGames"].Move(,, colW, listBoxH)
+        AutoUI["LbGames"].Move(,, innerW, listH)
+        AutoUI["BtnPickGame"].Move(34, listBtnY, pickW)
+        AutoUI["BtnAddGameFile"].Move(34 + pickW + 2, listBtnY, addW)
+        AutoUI["BtnRemGame"].Move(34 + pickW + addW + 4, listBtnY, remW)
+        AutoUI["BtnResetGames"].Move(34 + pickW + addW + remW + 6, listBtnY, resetW)
 
         AutoUI["BoxApps"].Move(rightColX,, colW, listBoxH)
-        AutoUI["LbApps"].Move(rightColX + 12,, colW - 24, listH)
-        AutoUI["BtnPickApp"].Move(rightColX + 12, listBtnY, pickW)
-        AutoUI["BtnAddAppFile"].Move(rightColX + 12 + pickW + 4, listBtnY, addW)
-        AutoUI["BtnRemApp"].Move(rightColX + 12 + pickW + addW + 8, listBtnY, remW)
+        AutoUI["LbApps"].Move(rightColX + 12,, innerW, listH)
+        AutoUI["BtnPickApp"].Move(rightColX + 6, listBtnY, pickW)
+        AutoUI["BtnAddAppFile"].Move(rightColX + 6 + pickW + 2, listBtnY, addW)
+        AutoUI["BtnRemApp"].Move(rightColX + 6 + pickW + addW + 4, listBtnY, remW)
+        AutoUI["BtnResetApps"].Move(rightColX + 6 + pickW + addW + remW + 6, listBtnY, resetW)
 
         AutoUI["BoxTiming"].Move(, timingY, contentW)
         AutoUI["LblDelay"].Move(, timingY + 26)
@@ -641,6 +663,7 @@ RefreshStatusLabels() {
             try {
                 AutoUI["TxtStatus"].Text := newStatus
                 GaStyleStatusLabel()
+                GaPlaceStatusIcon()    ; the text length changed, so the icon moves with it
             }
         }
     }
@@ -664,12 +687,14 @@ RefreshStatusLabels() {
             }
         }
     }
+    GaSyncStatusIcon()
 }
 
 CheckGameAutomation() {
     global AutoCfg, IsGameModeActive, IsManualTestMode, ActiveTriggerGame, PendingAction, PendingTriggerName, ActionDeadline
 
     DismissNvpiImportPopup()
+    GaSyncStatusIcon()    ; cheap: returns at once unless the game shown in the status line changed
 
     if (!AutoCfg.Has("Enabled") || !AutoCfg["Enabled"]) {
         PendingAction := ""
@@ -1401,6 +1426,20 @@ RemoveSelectedTriggerGame() {
     MarkAutomationDirty()
 }
 
+ResetAllTriggerGames() {
+    global DraftCfg, AutoUI
+    if (DraftCfg["TriggerGames"].Length = 0 && DraftCfg["PerGameApps"].Count = 0) {
+        return
+    }
+    DraftCfg["TriggerGames"] := []
+    DraftCfg["PerGameApps"] := Map()
+    if AutoUI.Has("LbGames") {
+        try AutoUI["LbGames"].Delete()
+    }
+    SelectInitialTriggerGame()
+    MarkAutomationDirty()
+}
+
 RemoveSelectedGameApp() {
     global DraftCfg, AutoUI
     gameExe := GetSelectedTriggerGame()
@@ -1424,6 +1463,21 @@ RemoveSelectedGameApp() {
         }
     }
     DraftCfg["PerGameApps"][gKey] := newArr
+    MarkAutomationDirty()
+}
+
+ResetAllGameApps() {
+    global DraftCfg, AutoUI
+    gameExe := GetSelectedTriggerGame()
+    if (gameExe = "" || !AutoUI.Has("LbApps")) {
+        return
+    }
+    gKey := StrLower(gameExe)
+    if (!DraftCfg["PerGameApps"].Has(gKey) || DraftCfg["PerGameApps"][gKey].Length = 0) {
+        return
+    }
+    DraftCfg["PerGameApps"][gKey] := []
+    try AutoUI["LbApps"].Delete()
     MarkAutomationDirty()
 }
 
@@ -1511,13 +1565,157 @@ SaveAutomationConfig() {
     IniWrite(AutoCfg["NipOff"], AutoIniPath, "Paths", "NipOff")
     IniWrite(AutoCfg["NipOn"], AutoIniPath, "Paths", "NipOn")
     IniWrite(LastAppliedGsyncState, AutoIniPath, "State", "LastGsyncState")
-    IniWrite(GaJoinArray(AutoCfg["TriggerGames"], "|"), AutoIniPath, "Lists", "TriggerGames")
+   IniWrite(GaJoinArray(AutoCfg["TriggerGames"], "|"), AutoIniPath, "Lists", "TriggerGames")
+    try IniDelete(AutoIniPath, "GameApps")
 
     for gameExe in AutoCfg["TriggerGames"] {
         gKey := StrLower(gameExe)
         appList := AutoCfg["PerGameApps"].Has(gKey) ? AutoCfg["PerGameApps"][gKey] : []
         IniWrite(GaJoinArray(appList, "|"), AutoIniPath, "GameApps", gKey)
     }
+}
+
+; ------------------------------------------------------------------------------
+; Game icon in the status line
+; The icon is looked up only when the active game CHANGES (not every tick) and the handle is cached per exe, so Game Mode
+; costs nothing extra while it runs. The exe path comes from the running process and is remembered in AutomationConfig.ini
+; ([IconPaths]) so "Test Game Mode" can still show it when the game is closed.
+; ------------------------------------------------------------------------------
+GaSyncStatusIcon() {
+    global AutoUI, IsGameModeActive, ActiveTriggerGame, GaStatusIconGame
+    if !AutoUI.Has("PicGame") {
+        return
+    }
+    want := IsGameModeActive ? ActiveTriggerGame : ""
+    if (want = GaStatusIconGame) {
+        return
+    }
+    if (want != "") {
+        ; Only show while the Automation tab is on screen, otherwise the icon would float over another tab.
+        ; Not marked as applied, so it is picked up on a later tick once the tab is visible.
+        vis := false
+        try vis := DllCall("IsWindowVisible", "Ptr", AutoUI["TxtStatus"].Hwnd, "Int")
+        if !vis {
+            return
+        }
+    }
+    GaStatusIconGame := want
+    hIcon := (want != "") ? GaGetGameIcon(want) : 0
+    try {
+        if hIcon {
+            SendMessage(0x172, 1, hIcon, AutoUI["PicGame"])    ; STM_SETIMAGE, IMAGE_ICON (the icon stays owned by the cache)
+            AutoUI["PicGame"].Visible := true
+        } else {
+            AutoUI["PicGame"].Visible := false
+        }
+        GaPlaceStatusIcon(hIcon ? true : false)
+    }
+}
+
+; Puts the icon directly after the last character of the status text. The text's real width is measured, so the icon follows
+; the text however long the game name is (and whether the label is left, centre or right aligned).
+GaPlaceStatusIcon(shown := unset) {
+    global AutoUI, GaStatusIconShown
+    if IsSet(shown) {
+        GaStatusIconShown := shown
+    }
+    if (!GaStatusIconShown || !AutoUI.Has("PicGame") || !AutoUI.Has("TxtStatus")) {
+        return
+    }
+    try {
+        st := AutoUI["TxtStatus"]
+        st.GetPos(&tx, &ty, &tw, &th)
+        textW := GaMeasureText(st, st.Text)
+        align := WinGetStyle("ahk_id " st.Hwnd) & 3    ; SS_LEFT 0, SS_CENTER 1, SS_RIGHT 2
+        textLeft := (align = 2) ? (tx + tw - textW) : (align = 1) ? (tx + (tw - textW) // 2) : tx
+        iconX := Min(textLeft + textW + 6, tx + tw - 22)    ; 6 px gap, never past the right edge of the label
+        AutoUI["PicGame"].Move(iconX, ty + (th - 22) // 2)    ; vertically centred on the text line
+    }
+}
+
+; Pixel width of a string in a control's own font
+GaMeasureText(ctrl, text) {
+    w := 0
+    hdc := DllCall("GetDC", "Ptr", ctrl.Hwnd, "Ptr")
+    if !hdc {
+        return 0
+    }
+    try {
+        hFont := SendMessage(0x31, 0, 0, ctrl)    ; WM_GETFONT
+        old := hFont ? DllCall("SelectObject", "Ptr", hdc, "Ptr", hFont, "Ptr") : 0
+        sz := Buffer(8, 0)
+        DllCall("GetTextExtentPoint32W", "Ptr", hdc, "Str", text, "Int", StrLen(text), "Ptr", sz)
+        w := NumGet(sz, 0, "Int")
+        if old {
+            DllCall("SelectObject", "Ptr", hdc, "Ptr", old)
+        }
+    }
+    DllCall("ReleaseDC", "Ptr", ctrl.Hwnd, "Ptr", hdc)
+    return w
+}
+
+; Small icon handle for a trigger game exe name (0 when its path is not known). Cached per exe.
+GaGetGameIcon(exeName) {
+    global GaIconCache
+    key := StrLower(exeName)
+    if GaIconCache.Has(key) {
+        return GaIconCache[key]
+    }
+    path := GaResolveGameExePath(exeName)
+    if (path = "") {
+        return 0
+    }
+    hIcon := 0
+    try {    ; 22 px icon straight from the exe (sharper than stretching the 16 px one); handle is owned by this cache
+        h := 0
+        if (DllCall("User32\PrivateExtractIconsW", "Str", path, "Int", 0, "Int", 22, "Int", 22, "Ptr*", &h, "Ptr", 0, "UInt", 1, "UInt", 0, "UInt") && h) {
+            hIcon := h
+        }
+    }
+    if !hIcon {
+        try {
+        fn := %("GetExeIconHandle")%    ; the engine's own icon cache (OLED_Engine.ahk), shared with Live Status
+        hIcon := fn(path)
+        }
+    }
+    if !hIcon {    ; standalone run, or the engine helper is not available
+        try {
+            hLarge := 0, hSmall := 0
+            DllCall("shell32\ExtractIconExW", "Str", path, "Int", 0, "Ptr*", &hLarge, "Ptr*", &hSmall, "UInt", 1, "UInt")
+            if hLarge {
+                DllCall("DestroyIcon", "Ptr", hLarge)
+            }
+            hIcon := hSmall
+        }
+    }
+    if hIcon {
+        GaIconCache[key] := hIcon
+    }
+    return hIcon
+}
+
+GaResolveGameExePath(exeName) {
+    global GaIconPathMem, AutoIniPath
+    key := StrLower(exeName)
+    path := ""
+    pid := ProcessExist(exeName)
+    if pid {
+        try path := ProcessGetPath(pid)
+    }
+    if (path != "" && FileExist(path)) {
+        if (!GaIconPathMem.Has(key) || GaIconPathMem[key] != path) {
+            GaIconPathMem[key] := path
+            try IniWrite(path, AutoIniPath, "IconPaths", key)
+        }
+        return path
+    }
+    if !GaIconPathMem.Has(key) {
+        saved := ""
+        try saved := IniRead(AutoIniPath, "IconPaths", key, "")
+        GaIconPathMem[key] := saved
+    }
+    saved := GaIconPathMem[key]
+    return (saved != "" && FileExist(saved)) ? saved : ""
 }
 
 GaJoinArray(arr, delim) {

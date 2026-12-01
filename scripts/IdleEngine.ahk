@@ -65,6 +65,10 @@ IsGamepadDeliberate(&lastPackets) {
 }
 
 CheckIdleActivity() {
+    global isPeekActive
+    if isPeekActive {    ; [peek] the Peek key is held: nothing may wake, dim or reset a timer meanwhile (Hotkeys.ahk)
+        return
+    }
     if IsScriptWindowDrag() {    ; [smooth-2]
         return
     }
@@ -74,9 +78,11 @@ CheckIdleActivity() {
     global extraMonPreDimSet, primaryPreDimAlpha
     global manualPrimaryStartTick, manualPrimaryAnchorX, manualPrimaryAnchorY
     static isCompTimerThrottled := false
-    anyExtraDimmed := isManualExtraDimOn || isAutoExtraDimmed || manualExtraMonSet.Count > 0
+    ; [click-wake] anything dimmed or blacked out (Monitor 1 too): the slow competitive-game timer is only for when nothing is dimmed
+    anyDimmed := isManualExtraDimOn || isAutoExtraDimmed || manualExtraMonSet.Count > 0 || isManualBlackoutOn || isManualPrimaryDimOn || isAutoPrimaryDimmed
+        || primaryPreDimAlpha > 0 || extraMonPreDimSet.Count > 0    ; [gentle-game-fix] a showing heads-up counts too
 
-    if (IsCompGameRunning() && !anyExtraDimmed) {
+    if (IsCompGameRunning() && !anyDimmed) {
         if (!isCompTimerThrottled) {
             isCompTimerThrottled := true
             SetTimer(CheckIdleActivity, 250)
@@ -89,7 +95,8 @@ CheckIdleActivity() {
     global wasOnExtraMonitor, prevTimeIdle, prevLButtonDown, prevRButtonDown
     global lastMouseX, lastMouseY, lastGamepadPackets
     global Primary_Auto_Enabled, Comp_Game_Auto_SDR_Enabled, Extra_Auto_Enabled, Extra_Comp_Game_Auto_SDR, Desktop_Hide_Enabled, Desktop_Idle_Sec
-    global wasCompGameRunning, switchedToSdrForCompGame, lastDebugStateSig
+    global switchedToSdrForCompGame, lastDebugStateSig
+    static wasCompGameRunning := false
     global lastCursorInputTick, lastPrimaryRealInputTick, primaryAutoDimTick, lastDisplayChangeTick
     global lastCursorMoveTick, cursorAnchorX, cursorAnchorY
     global PRIMARY_POSTDIM_MS, DISPLAY_SETTLE_MS, PRIMARY_REDIM_MS, primaryLastWakeTick
@@ -121,8 +128,9 @@ CheckIdleActivity() {
         SafeRun(EnforceDesktopIconAlpha.Bind(now), "icon enforce")
     SafeRun(ExtraOverlayFailsafe.Bind(now), "overlay failsafe")
 
-   static extraSwitchedToSdr := Map()
+ static extraSwitchedToSdr := Map()
     compRunningNow := IsCompGameRunning()
+    SyncCompGameDebugLog(compRunningNow)
     if (compRunningNow && !wasCompGameRunning) {
         DebugLogEvent("Competitive game detected" (Comp_Game_Auto_SDR_Enabled ? " - switching to SDR if Monitor 1 is in HDR" : ""))
         switchedToSdrForCompGame := false
@@ -238,6 +246,18 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
         if !isAutomationPaused {
             RunDesktopHideLogic(now)
         }
+        ; [blackout-fix] Monitors 2+ keep their own auto-dim (and gentle heads-up) while Monitor 1 is blacked out
+        if (!isAutomationPaused && !IsExcludedProcessRunning()) {
+            blkSnap := GetForegroundWindowSnapshot()
+            blkCtx  := GetAllMonitorContexts(blkSnap)
+            for blkMon, _ in GetMoviePlayingMonitorsCached() {    ; a playing video keeps its own monitor awake, same as the normal path
+                if (blkMon != MonitorGetPrimary() && !(blkCtx.Has(blkMon) && blkCtx[blkMon].ctx = "movie_paused")) {
+                    lastExtraActiveTick := now
+                    extraMonLastActiveTick[blkMon] := now
+                }
+            }
+            RunExtraAutoDim(now, blkSnap, compRunningNow, displaySettling)
+        }
         UpdateCursorVisibility()
         return
     }
@@ -292,7 +312,8 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
 
 ; Per-monitor manual wake: each dimmed monitor only wakes from mouse move/click on that monitor
     ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClicked, mouseMoved && !spuriousMove)
-    if ProcessManualPrimaryWake(now, hasCursorPos, curX, curY, onExtraNow, inputHappened, mouseClicked) {
+    manualPrimaryBlocking := ProcessManualPrimaryWake(now, hasCursorPos, curX, curY, onExtraNow, inputHappened, mouseClicked)
+    if (manualPrimaryBlocking && (isAutomationPaused || IsExcludedProcessRunning())) {
         return
     }
 
@@ -360,6 +381,7 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
 
     RunDesktopHideLogic(now)
 
+  if !manualPrimaryBlocking {
     ; Windows native taskbar auto-hide is controlled via SyncWindowsTaskbarAutoHide()
     activePrimaryAlphaCap := GetActivePrimaryDimAlpha()
     priTimeoutSec := GetPrimaryTimeoutSeconds(priCtx)
@@ -409,8 +431,9 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
             }
         } else {
             ; [gentle] heads-up: a few seconds before the full dim the screen drops partway. Any activity resets the idle timer,
-            ; which takes the pre-dim straight back out (the wake poll does it within ~40 ms). Never during competitive games.
-            preMs := (GetGentleDim(MonitorGetPrimary()) && !compRunningNow) ? Min(GENTLE_LEAD_MS, primaryIdleLimitMs // 2) : 0
+            ; which takes the pre-dim straight back out (the wake poll does it within ~40 ms).
+            ; [gentle-game-fix] Works in every situation, including while a competitive game is running minimized / on the desktop (it used to be skipped whenever the game process existed).
+            preMs := GetGentleDim(MonitorGetPrimary()) ? Min(GENTLE_LEAD_MS, primaryIdleLimitMs // 2) : 0
             if (preMs > 0 && primaryIdleElapsed >= primaryIdleLimitMs - preMs && !displaySettling) {
                 primaryPreDimAlpha := Max(1, Round(activePrimaryAlphaCap * GENTLE_LEVEL))
                 StartPrimaryOverlayFade(primaryPreDimAlpha)
@@ -420,6 +443,19 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
         }
     }
 
+    }
+    snap := IsSet(snap) ? snap : GetForegroundWindowSnapshot()
+    compRunningNow := IsSet(compRunningNow) ? compRunningNow : IsCompGameRunning()
+    displaySettling := (now - lastDisplayChangeTick) < DISPLAY_SETTLE_MS
+
+    RunExtraAutoDim(now, snap, compRunningNow, displaySettling)
+}
+
+; [blackout-fix] Auto-dim / gentle heads-up for Monitors 2-5. Moved out of CheckIdleActivity so it also runs while Monitor 1 is in a
+; manual blackout (that branch returns early and used to skip this, so Monitors 2+ never dimmed during a blackout).
+RunExtraAutoDim(now, snap, compRunningNow, displaySettling) {
+    global isAutoExtraDimmed, isManualExtraDimOn, manualExtraMonSet, extraMonDimmedSet, extraMonPreDimSet
+    global extraMonLastActiveTick, lastExtraActiveTick, isManualPrimaryDimOn
     monCount := GetDetectedMonitorCount()
     priIdx := MonitorGetPrimary()
     if (monCount > 1 && IsAnyExtraMonAutoEnabled() && !isManualExtraDimOn && manualExtraMonSet.Count = 0) {
@@ -444,7 +480,7 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
             mElapsed := now - extraMonLastActiveTick[mIdx]
             if (mElapsed >= mTimeoutMs) {
                 desiredDimSet[mIdx] := true
-            } else if (GetGentleDim(mIdx) && !compRunningNow && !displaySettling && GetWakeMode(mIdx) != 2
+            } else if (GetGentleDim(mIdx) && !displaySettling && GetWakeMode(mIdx) != 2    ; [gentle-game-fix] no longer skipped while a game runs
                 && mElapsed >= mTimeoutMs - Min(GENTLE_LEAD_MS, mTimeoutMs // 2)) {
                 ; [gentle] heads-up (skipped on click-only monitors: their overlay would swallow the click)
                 desiredPreSet[mIdx] := true
@@ -462,7 +498,7 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
         }
 
         preChanged := !SameKeySet(desiredPreSet, extraMonPreDimSet)
-        if (changedSet || preChanged) {
+       if (changedSet || preChanged) {
             wasAnyDim := isAutoExtraDimmed
             if changedSet {
                 DebugLogEvent(desiredDimSet.Count > 0 ? ("Idle - dimming " MonListText(desiredDimSet)) : "Activity - other monitors woke up")
@@ -484,6 +520,8 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
             if changedSet {
                 SetupTrayMenu()
             }
+        } else if (isManualPrimaryDimOn && (isAutoExtraDimmed || extraMonPreDimSet.Count > 0)) {
+            StartExtraFade(GetActiveExtraDimAlpha())
         }
     } else {
         if (extraMonPreDimSet.Count > 0) {    ; [gentle] the auto-dim conditions ended (auto turned off, manual dim started...): drop any heads-up
@@ -539,5 +577,37 @@ ResetExtraIdleTimers(now := 0) {
     lastExtraActiveTick := now
     Loop GetDetectedMonitorCount() {
         extraMonLastActiveTick[A_Index] := now
+    }
+}
+
+SyncCompGameDebugLog(isCompRunning) {
+    global Debug_Log_Enabled, DebugLogChkCtrl
+    static wasCompGameForDebug := false
+    static disabledDebugForCompGame := false
+    if (isCompRunning && !wasCompGameForDebug) {
+        wasCompGameForDebug := true
+        disabledDebugForCompGame := false
+        if Debug_Log_Enabled {
+            DebugLogEvent("Competitive game started — disabling debug logging automatically")
+            Debug_Log_Enabled := false
+            disabledDebugForCompGame := true
+            if IsObject(DebugLogChkCtrl) {
+                try DebugLogChkCtrl.Value := 0
+            }
+            try SetupTrayMenu()
+        }
+    } else if (!isCompRunning && wasCompGameForDebug) {
+        wasCompGameForDebug := false
+        if disabledDebugForCompGame {
+            disabledDebugForCompGame := false
+            if !Debug_Log_Enabled {
+                Debug_Log_Enabled := true
+                if IsObject(DebugLogChkCtrl) {
+                    try DebugLogChkCtrl.Value := 1
+                }
+                try SetupTrayMenu()
+                DebugLogEvent("Competitive game closed — debug logging restored")
+            }
+        }
     }
 }

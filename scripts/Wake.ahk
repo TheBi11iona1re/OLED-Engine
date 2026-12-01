@@ -59,6 +59,8 @@ SetWakePoll(enable) {
 FastWakePoll(resetBaseline := false) {
     global isSessionLocked, areDesktopIconsHidden, lastDesktopIconActiveTick, wakeHookInitX, wakeHookInitY, MANUAL_WAKE_MOVE_PX
     global isManualExtraDimOn, manualExtraMonSet, isAutoExtraDimmed
+    global isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed
+    static primWasDim := false
     static prevIdle := 0, prevL := false, prevR := false, prevX := -99999, prevY := -99999
     static rcL := 0, rcT := 0, rcR := 0, rcB := 0, rectTick := 0
 
@@ -71,6 +73,10 @@ FastWakePoll(resetBaseline := false) {
     }
     if !IsSet(wakeHookInitY) {
         wakeHookInitY := -99999
+    }
+    global isPeekActive
+    if (isPeekActive && !resetBaseline) {    ; [peek] the Peek key is held: no wake detection meanwhile (Hotkeys.ahk)
+        return
     }
     if (!resetBaseline && IsScriptWindowDrag()) {    ; [smooth-2]
         return
@@ -114,8 +120,15 @@ FastWakePoll(resetBaseline := false) {
     }
     onPrimary := (curX >= rcL && curX < rcR && curY >= rcT && curY < rcB)
 
-    ; Competitive game running and cursor on Monitor 1: do nothing at all
-    if (onPrimary && IsCompGameRunning()) {
+    ; [click-wake] While Monitor 1 is dimmed / blacked out the competitive-game exemption below must not apply: it skipped the click
+    ; check, so in Click wake mode a click could never wake Monitor 1 while a competitive game was running (moves still did, via the idle loop).
+    primDim := isManualBlackoutOn || isManualPrimaryDimOn || isAutoPrimaryDimmed
+    if (primDim && !primWasDim) {
+        ClickLatch(&dropL, &dropR)    ; start fresh: clicks made while playing must not count as a wake click
+    }
+    primWasDim := primDim
+    ; Competitive game running, cursor on Monitor 1 and Monitor 1 awake: do nothing at all
+    if (onPrimary && !primDim && IsCompGameRunning()) {
         wakeHookInitX := curX
         wakeHookInitY := curY
         prevX := curX
@@ -127,6 +140,11 @@ FastWakePoll(resetBaseline := false) {
     rDown := GetKeyState("RButton", "P")
     lPress := lDown && !prevL
     rPress := rDown && !prevR
+    if primDim {    ; [click-wake] also count a click that was released before this poll saw the button down (short clicks fall between polls)
+        ClickLatch(&latchL, &latchR)
+        lPress := lPress || latchL
+        rPress := rPress || latchR
+    }
     prevL := lDown
     prevR := rDown
 
@@ -165,6 +183,13 @@ FastWakePoll(resetBaseline := false) {
         ; key press, click or wheel without the cursor moving
         TriggerInstantWake(curX, curY, true, !(lPress || rPress))
     }
+}
+
+; [click-wake] Left / right button pressed since the previous call, even if it was already released again. Windows keeps this bit
+; for the whole system, so it is only read while Monitor 1 is dimmed / blacked out and is cleared once when that starts.
+ClickLatch(&latchL, &latchR) {
+    latchL := (DllCall("GetAsyncKeyState", "Int", 0x01, "Short") & 1) != 0
+    latchR := (DllCall("GetAsyncKeyState", "Int", 0x02, "Short") & 1) != 0
 }
 
 ; [kb-wake] The monitor typing belongs to = the monitor holding the active (foreground) window, not wherever the mouse pointer happens to sit.
