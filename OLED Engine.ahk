@@ -144,7 +144,7 @@ BrowserPreviewFadeMs := 350
 ; ==============================================================================
 ; [1] MONITOR 1 (PRIMARY DISPLAY) & INTERFACE
 ; ==============================================================================
-Primary_Auto_Enabled          := false        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
+Primary_Auto_Enabled          := true        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
 OLED_HDR_SDR_Mode_Enabled     := true        ; [true / false] true = Separate HDR & SDR profiles, false = Unified profile
 Active_HDR_Mode               := false        ; [true / false] Tracks / sets Monitor 1 HDR vs SDR display output state
 Comp_Game_Auto_SDR_Enabled    := true        ; [true / false] Switch Monitor 1 to SDR when a competitive game starts
@@ -159,9 +159,9 @@ Debug_Log_Path                := ""        ; [File path] Custom log file path (b
 Sound_Volume_Step             := 1        ; 0, 1, 2, 3 (4 click positions total)
 UI_Custom_Color               := "540300"        ; [Blank or RRGGBB hex] Custom background color for the menu / Settings UI (blank = plain Dark or Light mode)
 UI_Accent_Mode                := "custom"        ; ["windows" / "custom"] windows = follow the Windows accent color
-UI_Backdrop                   := "none"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
+UI_Backdrop                   := "micaalt"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
 UI_Accent_Color               := "00C4C4"        ; [RRGGBB hex] used when UI_Accent_Mode is "custom"
-OLED_Refresh_Reminder_Enabled := false        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
+OLED_Refresh_Reminder_Enabled := true        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
 OLED_Refresh_Reminder_Days    := 7        ; [Days] Days part of reminder interval
 OLED_Refresh_Reminder_Hours   := 0        ; [Hours] Hours part of reminder interval
 OLED_Refresh_Reminder_Minutes := 0        ; [Minutes 0-59] Minutes part of reminder interval
@@ -189,7 +189,7 @@ Primary_HDR_Paused_Sec        := 10        ; [Seconds] Monitor 1 idle delay when
 ; [2] ADDITIONAL MONITORS (PER-MONITOR DELAYS, DIM LEVELS & HDR PROFILES)
 ; ==============================================================================
 ; --- Monitor 2 ---
-Extra_Auto_Enabled            := false        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
+Extra_Auto_Enabled            := true        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
 Extra_HDR_SDR_Mode_Enabled    := false        ; [true / false] true = Separate HDR & SDR profiles (when HDR supported), false = Unified
 Extra_Comp_Game_Auto_SDR      := false        ; [true / false] Switch Monitor 2 to SDR when a competitive game starts
 Extra_Dim_Percent             := 73        ; [Percent 0-100] Monitor 2 SDR / Unified dim level (100 = pure #000000 blackout)
@@ -206,7 +206,7 @@ Extra_HDR_Paused_Sec          := 10        ; [Seconds] Monitor 2 HDR idle delay 
 Extra_Game_Carryover_Enabled  := true        ; [true / false] true = Monitors 2-5 use their Game delays while a game runs on ANOTHER monitor (their Live Status says so); false = every monitor only uses its own window
 
 ; --- Monitor 3 ---
-Mon3_Auto_Enabled             := false        
+Mon3_Auto_Enabled             := true        
 Mon3_HDR_SDR_Mode_Enabled     := false        
 Mon3_Comp_Game_Auto_SDR       := false        
 Mon3_Dim_Percent              := 73        
@@ -222,7 +222,7 @@ Mon3_HDR_Comp_Sec             := 5
 Mon3_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 4 ---
-Mon4_Auto_Enabled             := false        
+Mon4_Auto_Enabled             := true        
 Mon4_HDR_SDR_Mode_Enabled     := false        
 Mon4_Comp_Game_Auto_SDR       := false        
 Mon4_Dim_Percent              := 73        
@@ -238,7 +238,7 @@ Mon4_HDR_Comp_Sec             := 5
 Mon4_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 5 ---
-Mon5_Auto_Enabled             := false        
+Mon5_Auto_Enabled             := true        
 Mon5_HDR_SDR_Mode_Enabled     := false        
 Mon5_Comp_Game_Auto_SDR       := false        
 Mon5_Dim_Percent              := 73        
@@ -256,12 +256,12 @@ Mon5_HDR_Paused_Sec           := 10
 ; ==============================================================================
 ; [3] DESKTOP ICONS, CURSOR & STARTUP
 ; ==============================================================================
-Desktop_Hide_Enabled          := false        ; [true / false] Hide desktop icons on idle
-Cursor_Hide_Enabled           := false        ; [true / false] Hide the mouse cursor on idle
+Desktop_Hide_Enabled          := true        ; [true / false] Hide desktop icons on idle
+Cursor_Hide_Enabled           := true        ; [true / false] Hide the mouse cursor on idle
 Desktop_Idle_Sec              := 3        ; [Seconds] Idle delay before hiding cursor & fading desktop icons
 Icon_Fade_Ms                  := 892        ; [Milliseconds] Smooth fade speed for desktop icons (0 = instant)
-Start_With_Windows            := false        ; [true / false] Launch automatically when signing in to Windows
-Start_Minimized               := false        ; [true / false] Start silently in the system tray without opening Settings
+Start_With_Windows            := true        ; [true / false] Launch automatically when signing in to Windows
+Start_Minimized               := true        ; [true / false] Start silently in the system tray without opening Settings
 
 ; ==============================================================================
 ; [4] COMPETITIVE GAMES & NEVER-DIM EXCLUSIONS LIST
@@ -1104,11 +1104,11 @@ BuildTrayTip(st, dimState, withCountdown := false) {
     } else if (dimState = 3) {
         line := "Dimming paused"
         if (withCountdown && pauseResumeAtTick > 0) {
-            line .= " · resumes in " Max(1, Ceil((pauseResumeAtTick - A_TickCount) / 60000)) " min"
+            line .= " · Resumes in " Max(1, Ceil((pauseResumeAtTick - A_TickCount) / 60000)) " min"
         }
     } else if (dimState = 4) {
         line := "Never dim"
-        why := PresetNeverDimActive() ? "preset active" : NeverDim.Why
+        why := PresetNeverDimActive() ? "Preset active" : LiveWhy(NeverDim.Why)
         if (why != "") {
             line .= ": " why
         }
@@ -1838,6 +1838,38 @@ LiveStatusSep() {
     return "   |   "
 }
 
+; [live-case] Live Status / tray wording: first letter of a text upper case ("never while video plays" -> "Never while video plays")
+LiveCap(s) {
+    if (s = "") {
+        return s
+    }
+    return StrUpper(SubStr(s, 1, 1)) SubStr(s, 2)
+}
+
+; [live-case] Process name for display: no ".exe", known apps get their proper name, any other all-lower-case name gets a capital ("brave.exe" -> "Brave")
+LiveAppName(exe) {
+    name := RegExReplace(exe, "i)\.exe$")
+    known := Map()
+    known.CaseSense := "Off"
+    known.Set("vlc", "VLC", "mpv", "MPV", "mpc-hc", "MPC-HC", "mpc-hc64", "MPC-HC", "mpc-be", "MPC-BE", "mpc-be64", "MPC-BE"
+        , "obs64", "OBS", "obs32", "OBS", "msedge", "Edge", "chrome", "Chrome", "firefox", "Firefox", "brave", "Brave")
+    if known.Has(name) {
+        return known[name]
+    }
+    return (name == StrLower(name)) ? LiveCap(name) : name
+}
+
+; [live-case] A "why" text that may name processes ("brave.exe (running)" -> "Brave (running)"), first letter upper case
+LiveWhy(s) {
+    out := ""
+    pos := 1
+    while RegExMatch(s, "i)[\w\-]+\.exe", &m, pos) {
+        out .= SubStr(s, pos, m.Pos - pos) LiveAppName(m[0])
+        pos := m.Pos + m.Len
+    }
+    return LiveCap(out SubStr(s, pos))
+}
+
 ; [live-grid] Returns the Live Status parts for one monitor as an object: now (activity + app), after (the idle delay or why it never dims),
 ; state, countdown (seconds to the next dim, -1 for none) and icon (exe path of the app named in "now", "" for none).
 GetLiveStatusParts(monIdx, isPrimary) {
@@ -1865,27 +1897,27 @@ GetLiveStatusParts(monIdx, isPrimary) {
     sec := isPrimary ? GetPrimaryTimeoutSeconds(ctx) : GetEffectiveExtraMonTimeoutSec(monIdx, ctx)
 
     if !autoOn {
-        delayTxt := "never (auto dim off)"
+        delayTxt := "Never (auto dim off)"
     } else if (alpha <= 0) {
-        delayTxt := "never (dim level 0%)"
+        delayTxt := "Never (dim level 0%)"
     } else if (ctx = "movie_playing") {
-        delayTxt := "never while video plays"
+        delayTxt := "Never while video plays"
     } else if (sec <= 0) {
-        delayTxt := "never (delay is 0)"
+        delayTxt := "Never (delay is 0)"
     } else {
         delayTxt := sec " s idle"
         ; [live-gentle] Gentle dim is on for this monitor: say so, in the same " · " style as the rest of the box
         if (GetGentleDim(monIdx) && (isPrimary || GetWakeMode(monIdx) != 2)) {
-            delayTxt .= " · gentle"
+            delayTxt .= " · Gentle"
         }
     }
 
     appTxt := ""
     iconPath := ""    ; [live-icon] exe of the app shown in the "Now:" text, "" when no app is named
     if (info.carried = -1) {
-        appTxt := " · game running"
+        appTxt := " · Game running"
     } else if (info.carried > 0) {
-        appTxt := " · game on Monitor " info.carried
+        appTxt := " · Game on Monitor " info.carried
     } else if (ctx != "desktop" && IsObject(snap) && snap.exe != "") {
         ; [live-mode] say how the window is shown: "Video playing · brave (fullscreen)"
         modeTxt := ""
@@ -1896,10 +1928,10 @@ GetLiveStatusParts(monIdx, isPrimary) {
                 modeTxt := "maximized"
             }
         }
-        appTxt := " · " RegExReplace(snap.exe, "i)\.exe$") (modeTxt != "" ? " (" modeTxt ")" : "")
+        appTxt := " · " LiveAppName(snap.exe) (modeTxt != "" ? " (" modeTxt ")" : "")
         iconPath := GetSnapExePath(snap)
     }
-    nowTxt := FriendlyCtx(ctx) appTxt
+    nowTxt := LiveCap(FriendlyCtx(ctx)) appTxt
 
     if isAutomationPaused {
         state := "Dimming paused"
@@ -1907,7 +1939,7 @@ GetLiveStatusParts(monIdx, isPrimary) {
             state .= LiveStatusSep() "Resumes in " Max(1, Ceil((pauseResumeAtTick - A_TickCount) / 60000)) " min"
         }
     } else if IsExcludedProcessRunning() {
-        blocker := PresetNeverDimActive() ? "preset active" : (NeverDim.Why != "" ? NeverDim.Why : "app running")
+        blocker := PresetNeverDimActive() ? "Preset active" : (NeverDim.Why != "" ? LiveWhy(NeverDim.Why) : "App running")
         state := "Never dim: " blocker
     } else if isPrimary {
         state := isManualBlackoutOn ? "Blackout (manual)" : (isManualPrimaryDimOn ? "Dimmed (manual)" : (isAutoPrimaryDimmed ? "Dimmed (idle)" : (primaryPreDimAlpha > 0 ? "Gentle dim" : "Active")))
