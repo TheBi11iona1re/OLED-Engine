@@ -93,7 +93,8 @@ CheckIdleActivity() {
     }
     global lastPrimaryActiveTick, lastDesktopIconActiveTick, lastExtraActiveTick
     global wasOnExtraMonitor, prevTimeIdle, prevLButtonDown, prevRButtonDown
-    global lastMouseX, lastMouseY, lastGamepadPackets
+    global lastMouseX, lastMouseY, lastGamepadPackets, lastWheelTick
+    static seenWheelTick := 0
     global Primary_Auto_Enabled, Comp_Game_Auto_SDR_Enabled, Extra_Auto_Enabled, Extra_Comp_Game_Auto_SDR, Desktop_Hide_Enabled, Desktop_Idle_Sec
     global switchedToSdrForCompGame, lastDebugStateSig
     static wasCompGameRunning := false
@@ -187,7 +188,9 @@ CheckIdleActivity() {
     extraBtnsDown := GetKeyState("MButton", "P") || GetKeyState("XButton1", "P") || GetKeyState("XButton2", "P")
     lJustPressed := lBtnDown && !prevLButtonDown
     rJustPressed := rBtnDown && !prevRButtonDown
-    mouseClicked := lJustPressed || rJustPressed || (extraBtnsDown && !prevExtraBtnsDown)
+    wheelNow := (lastWheelTick != seenWheelTick)    ; [wheel-wake] scrolling counts like a click: resets the timers and wakes
+    seenWheelTick := lastWheelTick
+    mouseClicked := lJustPressed || rJustPressed || (extraBtnsDown && !prevExtraBtnsDown) || wheelNow
     prevLButtonDown := lBtnDown
     prevRButtonDown := rBtnDown
     prevExtraBtnsDown := extraBtnsDown
@@ -428,6 +431,7 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, mouseClick
                 NotifyWakeEvent()
                 LogPrimaryWake(realWake ? "keyboard / mouse / controller input" : (mediaWake ? "a video started playing" : "activity on Monitor 1"))
                 SetupTrayMenu()
+                WakeAllMonitorsNow(now)    ; [wake-all]
             }
         } else {
             ; [gentle] heads-up: a few seconds before the full dim the screen drops partway. Any activity resets the idle timer,

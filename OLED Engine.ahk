@@ -69,6 +69,10 @@ BrowserPreviewFadeMs := 350
 ;   CHANGE Live Status is now an aligned grid (Now / State on the left, Dims after / Dims in on the right) with muted labels; the countdown shows only while one runs; app paths are cached (live-grid).   (2026-11-30)
 ;   FIX   Gentle dim now also works while a competitive game is running minimized / on the desktop (gentle-game-fix, IdleEngine.ahk: it was skipped whenever the game process existed). Live Status shows "· gentle" after the delay when it is on, and "Gentle dim" as the state during the heads-up (live-gentle).   (2026-12-01)
 ;   NEW   Live Status text eases in with a short fade when it changes (live-fade, LIVE_FADE_MS; 0 turns it off); refresh slows to 300 ms while Settings is not the active window (LIVE_STATUS_BG_MS).   (2026-11-30)
+;   FIX   Mouse-wheel scrolling now counts as activity: it resets the idle / dim timers and wakes dimmed monitors like a click does (wheel-wake: Wake.ahk wheel hotkeys, IdleEngine.ahk, Wake.ahk FastWakePoll). Browsers no longer dim while you only scroll.   (2026-12-01)
+;   NEW   Yandex Browser (browser.exe, Chromium-based) is a recognised browser: the Browser tab / toolbar dimmer and browser detection now cover it (yandex-browser). A saved browser list gets the new built-in browsers added once (SettingsStore.ahk, BrowsersListVer).   (2026-12-01)
+;   NEW   More recognised browsers (more-browsers): Chromium, Waterfox, LibreWolf, Zen, Arc, Thorium, Floorp, Pale Moon, SeaMonkey, Whale, DuckDuckGo, Maxthon, QQ Browser, UC Browser, 360 Browser.   (2026-12-01)
+;   FIX   Browser tab monitor choice (All monitors / Monitor 2 / ...) now works: the browser toolbar dimmer only covers browsers on the chosen monitor(s) (browser-monitor-fix, BrowserDimmer.ahk: the saved choice was never checked).   (2026-12-01)
 ;   NEW   Tray icon and tooltip show the dim state: Active, Gentle dim, Dimmed, Paused, Never dim. Hover the icon for the live countdown to the next dim (tray-state; the countdown is only worked out while the pointer is on the icon).   (2026-12-01)
 ;   NEW   Screen share / live stream detection: while an app is capturing the screen (Discord Go Live, Teams, Zoom, OBS, ...) the screens stay awake. Live Status and the tray tooltip show e.g. "Never dim: Discord (screen share)". Checkbox in Never Dim Apps (share-never-dim; NeverDim.ahk CheckShare, WindowContext.ahk IsExcludedProcessRunning).   (2026-12-01)
 ; ------------------------------------------------------------------------------
@@ -144,7 +148,7 @@ BrowserPreviewFadeMs := 350
 ; ==============================================================================
 ; [1] MONITOR 1 (PRIMARY DISPLAY) & INTERFACE
 ; ==============================================================================
-Primary_Auto_Enabled          := true        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
+Primary_Auto_Enabled          := false        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
 OLED_HDR_SDR_Mode_Enabled     := true        ; [true / false] true = Separate HDR & SDR profiles, false = Unified profile
 Active_HDR_Mode               := false        ; [true / false] Tracks / sets Monitor 1 HDR vs SDR display output state
 Comp_Game_Auto_SDR_Enabled    := true        ; [true / false] Switch Monitor 1 to SDR when a competitive game starts
@@ -159,9 +163,9 @@ Debug_Log_Path                := ""        ; [File path] Custom log file path (b
 Sound_Volume_Step             := 1        ; 0, 1, 2, 3 (4 click positions total)
 UI_Custom_Color               := "540300"        ; [Blank or RRGGBB hex] Custom background color for the menu / Settings UI (blank = plain Dark or Light mode)
 UI_Accent_Mode                := "custom"        ; ["windows" / "custom"] windows = follow the Windows accent color
-UI_Backdrop                   := "micaalt"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
+UI_Backdrop                   := "none"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
 UI_Accent_Color               := "00C4C4"        ; [RRGGBB hex] used when UI_Accent_Mode is "custom"
-OLED_Refresh_Reminder_Enabled := true        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
+OLED_Refresh_Reminder_Enabled := false        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
 OLED_Refresh_Reminder_Days    := 7        ; [Days] Days part of reminder interval
 OLED_Refresh_Reminder_Hours   := 0        ; [Hours] Hours part of reminder interval
 OLED_Refresh_Reminder_Minutes := 0        ; [Minutes 0-59] Minutes part of reminder interval
@@ -189,13 +193,13 @@ Primary_HDR_Paused_Sec        := 10        ; [Seconds] Monitor 1 idle delay when
 ; [2] ADDITIONAL MONITORS (PER-MONITOR DELAYS, DIM LEVELS & HDR PROFILES)
 ; ==============================================================================
 ; --- Monitor 2 ---
-Extra_Auto_Enabled            := true        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
+Extra_Auto_Enabled            := false        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
 Extra_HDR_SDR_Mode_Enabled    := false        ; [true / false] true = Separate HDR & SDR profiles (when HDR supported), false = Unified
 Extra_Comp_Game_Auto_SDR      := false        ; [true / false] Switch Monitor 2 to SDR when a competitive game starts
 Extra_Dim_Percent             := 73        ; [Percent 0-100] Monitor 2 SDR / Unified dim level (100 = pure #000000 blackout)
 Extra_HDR_Dim_Percent         := 73        ; [Percent 0-100] Monitor 2 HDR dim level (100 = pure #000000 blackout)
 Extra_Fade_Ms                 := 653        ; [Milliseconds] Smooth fade speed for Monitor 2 (0 = instant)
-Extra_SDR_Desktop_Sec         := 15        ; [Seconds] Monitor 2 SDR idle delay on Desktop
+Extra_SDR_Desktop_Sec         := 5        ; [Seconds] Monitor 2 SDR idle delay on Desktop
 Extra_SDR_Normal_Sec          := 13        ; [Seconds] Monitor 2 SDR idle delay in Standard Games
 Extra_SDR_Comp_Sec            := 8        ; [Seconds] Monitor 2 SDR idle delay in Competitive Games
 Extra_SDR_Paused_Sec          := 10        ; [Seconds] Monitor 2 SDR idle delay when a Video is PAUSED
@@ -206,7 +210,7 @@ Extra_HDR_Paused_Sec          := 10        ; [Seconds] Monitor 2 HDR idle delay 
 Extra_Game_Carryover_Enabled  := true        ; [true / false] true = Monitors 2-5 use their Game delays while a game runs on ANOTHER monitor (their Live Status says so); false = every monitor only uses its own window
 
 ; --- Monitor 3 ---
-Mon3_Auto_Enabled             := true        
+Mon3_Auto_Enabled             := false        
 Mon3_HDR_SDR_Mode_Enabled     := false        
 Mon3_Comp_Game_Auto_SDR       := false        
 Mon3_Dim_Percent              := 73        
@@ -222,7 +226,7 @@ Mon3_HDR_Comp_Sec             := 5
 Mon3_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 4 ---
-Mon4_Auto_Enabled             := true        
+Mon4_Auto_Enabled             := false        
 Mon4_HDR_SDR_Mode_Enabled     := false        
 Mon4_Comp_Game_Auto_SDR       := false        
 Mon4_Dim_Percent              := 73        
@@ -238,7 +242,7 @@ Mon4_HDR_Comp_Sec             := 5
 Mon4_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 5 ---
-Mon5_Auto_Enabled             := true        
+Mon5_Auto_Enabled             := false        
 Mon5_HDR_SDR_Mode_Enabled     := false        
 Mon5_Comp_Game_Auto_SDR       := false        
 Mon5_Dim_Percent              := 73        
@@ -256,12 +260,13 @@ Mon5_HDR_Paused_Sec           := 10
 ; ==============================================================================
 ; [3] DESKTOP ICONS, CURSOR & STARTUP
 ; ==============================================================================
-Desktop_Hide_Enabled          := true        ; [true / false] Hide desktop icons on idle
-Cursor_Hide_Enabled           := true        ; [true / false] Hide the mouse cursor on idle
+Desktop_Hide_Enabled          := false        ; [true / false] Hide desktop icons on idle
+Cursor_Hide_Enabled           := false        ; [true / false] Hide the mouse cursor on idle
 Desktop_Idle_Sec              := 3        ; [Seconds] Idle delay before hiding cursor & fading desktop icons
 Icon_Fade_Ms                  := 892        ; [Milliseconds] Smooth fade speed for desktop icons (0 = instant)
-Start_With_Windows            := true        ; [true / false] Launch automatically when signing in to Windows
-Start_Minimized               := true        ; [true / false] Start silently in the system tray without opening Settings
+Start_With_Windows            := false        ; [true / false] Launch automatically when signing in to Windows
+Start_Minimized               := false        ; [true / false] Start silently in the system tray without opening Settings
+Hide_Tray_Icon                := false        ; [true / false] Hide the tray icon. Open Settings with its hotkey (default Left Ctrl+Left Alt+S) instead
 
 ; ==============================================================================
 ; [4] COMPETITIVE GAMES & NEVER-DIM EXCLUSIONS LIST
@@ -287,6 +292,8 @@ Util_CursorRestore_Hotkey     := ""        ; [AHK Hotkey] Custom Restore Cursor 
 Util_Diagnostics_Hotkey       := ""        ; [AHK Hotkey] Custom Diagnostic Report shortcut (blank = Left Ctrl+Left Alt+H)
 Util_DevReload_Hotkey         := ""        ; [AHK Hotkey] Custom Reload Script shortcut (blank = Left Ctrl+Left Alt+R)
 Util_Peek_Hotkey              := ""        ; [AHK Hotkey] Peek: HOLD to undim every screen, release to dim again at once (blank = off)
+Util_ToggleAll_Hotkey         := ""        ; [AHK Hotkey] Toggle Dim / Blackout on ALL monitors with one key (blank = off)
+Util_OpenSettings_Hotkey      := ""        ; [AHK Hotkey] Custom Open Settings shortcut (blank = Left Ctrl+Left Alt+S). Works while the tray icon is hidden
 UtilityHkCtrls                := Map()
 
 ; ==============================================================================
@@ -334,7 +341,7 @@ BrowserUi                     := ""         ; controls of the Browser tab while 
 ; [7] RECOGNIZED VIDEO PLAYERS & BROWSERS (editable on the General tab; blank = built-in list)
 ; ==============================================================================
 Media_Players_List            := "mpc-hc64.exe, mpc-hc.exe, mpc-be64.exe, mpc-be.exe, stremio.exe, vlc.exe, mpv.exe, potplayermini64.exe, potplayermini.exe, kodi.exe, plex.exe, plexhtpc.exe, ApplicationFrameHost.exe"        ; [Comma-separated .exe names] Video players (blank = built-in list below)
-Browsers_List                 := "chrome.exe, msedge.exe, firefox.exe, brave.exe, opera.exe, vivaldi.exe"        ; [Comma-separated .exe names] Browsers (blank = built-in list below)
+Browsers_List                 := "chrome.exe, msedge.exe, firefox.exe, brave.exe, opera.exe, vivaldi.exe, browser.exe, chromium.exe, waterfox.exe, librewolf.exe, zen.exe, arc.exe, thorium.exe, floorp.exe, palemoon.exe, seamonkey.exe, whale.exe, duckduckgo.exe, maxthon.exe, qqbrowser.exe, ucbrowser.exe, 360chrome.exe"        ; [Comma-separated .exe names] Browsers (blank = built-in list below)
 
 Media_Player_Processes := [
     "mpc-hc64.exe", "mpc-hc.exe", "mpc-be64.exe", "mpc-be.exe",
@@ -344,7 +351,8 @@ Media_Player_Processes := [
 ]
 
 Browser_Processes := [
-    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "browser.exe",    ; browser.exe = Yandex Browser
+    "chromium.exe", "waterfox.exe", "librewolf.exe", "zen.exe", "arc.exe", "thorium.exe", "floorp.exe", "palemoon.exe", "seamonkey.exe", "whale.exe", "duckduckgo.exe", "maxthon.exe", "qqbrowser.exe", "ucbrowser.exe", "360chrome.exe"
 ]
 
 ; Built-in lists kept aside so a blank box on the General tab can always fall back to them
@@ -360,7 +368,7 @@ Default_Browser_Processes      := Browser_Processes.Clone()
 ; ==============================================================================
 ; 1. CONSTANTS & DERIVED RUNTIME VALUES
 ; ==============================================================================
-APP_VERSION           := "2.2.0"
+APP_VERSION           := "2.3.0"
 BUILD_ID              := "browser-1"   ; dev build name, keep in step with the newest @CHANGELOG entry
 MAX_MONITORS          := 8
 ExtraDynamicMonCfg    := Map()
@@ -449,12 +457,40 @@ SameKeySet(a, b) {
     return true
 }
 
+; [wake-all] "Wake all monitors" checkbox, one per monitor tab. They all mirror each other: ticking one ticks / unticks the rest,
+; and Apply saves the shared value. Sits at the top right, to the right of the Wake dropdown.
+WakeAllChecks() {
+    static arr := []
+    return arr
+}
+AddWakeAllCheckbox(g, lay, darkMode, reset := false) {
+    arr := WakeAllChecks()
+    if reset {
+        arr.Length := 0
+    }
+    chk := g.AddCheckbox("x" (lay.bx + lay.bw - 8 - 124) " y45 w124 h23 Checked" GetWakeAllMonitors(), "All monitors")
+    StyleControlTheme(chk, darkMode)
+    RegisterTip(chk, "When ticked, moving or clicking the mouse (as set in each monitor's Wake dropdown) wakes ALL dimmed monitors, not only the one the cursor is on. This setting is shared: it is the same on every monitor tab. Takes effect with Apply.")
+    chk.OnEvent("Click", SyncWakeAllChecks)
+    arr.Push(chk)
+    return chk
+}
+SyncWakeAllChecks(src, *) {
+    v := src.Value
+    for c in WakeAllChecks() {
+        if (c.Hwnd != src.Hwnd) {
+            try c.Value := v
+        }
+    }
+    MarkSettingsDirty()
+}
+
 ; Builds the "Wake: [Move | Click | Move + Click]" control on a monitor tab (identical on every tab)
 AddWakeDropdown(g, lay, darkMode, monIdx, monLabel) {
-    ddlW := 112
-    lblW := 46
-    ddlX := lay.bx + lay.bw - 8 - ddlW
-    lbl := g.AddText("x" (ddlX - lblW - 4) " y49 w" lblW " Right +0x100", "Wake:")
+    ddlW := 104
+    lblW := 44
+    ddlX := lay.bx + lay.bw - 8 - 124 - 6 - ddlW    ; [wake-all] leaves room on the right for the "All monitors" checkbox
+    lbl := g.AddText("x" (ddlX - lblW - 4) " y45 h23 w" lblW " Right +0x200 +0x100", "Wake:")
     StyleControlTheme(lbl, darkMode)
     ddl := g.AddDropDownList("x" ddlX " y45 w" ddlW " Choose" GetWakeMode(monIdx), ["Move", "Click", "Move + Click"])
     StyleControlTheme(ddl, darkMode)
@@ -566,6 +602,7 @@ lastExtraActiveTick                := A_TickCount
 wasOnExtraMonitor                  := false
 prevTimeIdle                       := A_TimeIdle
 prevLButtonDown                    := false
+lastWheelTick                      := 0    ; [wheel-wake] A_TickCount of the last physical mouse-wheel tick (set by the wheel hotkeys in Wake.ahk)
 prevRButtonDown                    := false
 lastMouseX                         := -99999
 lastMouseY                         := -99999
@@ -1852,7 +1889,8 @@ LiveAppName(exe) {
     known := Map()
     known.CaseSense := "Off"
     known.Set("vlc", "VLC", "mpv", "MPV", "mpc-hc", "MPC-HC", "mpc-hc64", "MPC-HC", "mpc-be", "MPC-BE", "mpc-be64", "MPC-BE"
-        , "obs64", "OBS", "obs32", "OBS", "msedge", "Edge", "chrome", "Chrome", "firefox", "Firefox", "brave", "Brave")
+        , "obs64", "OBS", "obs32", "OBS", "msedge", "Edge", "chrome", "Chrome", "firefox", "Firefox", "brave", "Brave", "browser", "Yandex", "duckduckgo", "DuckDuckGo", "librewolf", "LibreWolf", "palemoon", "Pale Moon"
+        , "seamonkey", "SeaMonkey", "qqbrowser", "QQ Browser", "ucbrowser", "UC Browser", "360chrome", "360 Browser")
     if known.Has(name) {
         return known[name]
     }
@@ -4375,7 +4413,7 @@ OpenSettingsGui(initialTab := 0) {
         global Extra_Mon3_Dim_Percent, Extra_Mon3_HDR_Dim_Percent, Extra_Mon3_SDR_Sec, Extra_Mon3_HDR_Sec
         global Extra_Mon4_Dim_Percent, Extra_Mon4_HDR_Dim_Percent, Extra_Mon4_SDR_Sec, Extra_Mon4_HDR_Sec
         global Extra_Mon5_Dim_Percent, Extra_Mon5_HDR_Dim_Percent, Extra_Mon5_SDR_Sec, Extra_Mon5_HDR_Sec
-        global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized
+        global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized, Hide_Tray_Icon
         global Comp_Games_List, Excluded_Processes_List, TrayMenuItems, trayListViewCtrl, trayDraftRef, trayRefreshFn
         global LiveStatusRefs, SectionTitleHwnds, LiveCountdownRedMap, LiveMutedMap
 
@@ -4524,11 +4562,12 @@ OpenSettingsGui(initialTab := 0) {
         ; GUI -> logic: Monitor 1 tab. Behaviour is in IdleEngine.ahk, DimLevels.ahk, MonitorOverlays.ahk, HdrControl.ahk, Wake.ahk (see GUI -> SCRIPT MAP)
         tabs.UseTab(1)
 
-                chkPriAuto := g.AddCheckbox("x" lay.bx " y46 w" (lay.bw - 8 - 170) " Checked" Primary_Auto_Enabled, "Auto dim when idle   (off = manual only)")
+                chkPriAuto := g.AddCheckbox("x" lay.bx " y46 w" (lay.bw - 8 - 296) " Checked" Primary_Auto_Enabled, "Auto dim when idle   (off = manual only)")
         StyleControlTheme(chkPriAuto, UI_Dark_Mode)
         chkPriAuto.SetFont("s9.5 bold " (UI_Dark_Mode ? "cFFFFFF" : "c000000"), "Segoe UI")
         RegisterTip(chkPriAuto, "Master toggle for automatic idle dimming on Monitor 1. When OFF, only manual dim / blackout (hotkey or tray) works and the Dim Level below still applies to it.")
         ddlPriWake := AddWakeDropdown(g, lay, UI_Dark_Mode, MonitorGetPrimary(), "Monitor 1")
+        chkPriWakeAll := AddWakeAllCheckbox(g, lay, UI_Dark_Mode, true)
 
         boxHdrMode := AddSectionBox(g, lay.bx, 72, lay.bw, 84, "HDR && Display Mode", UI_Dark_Mode)
         chkHdrSdr := g.AddCheckbox("x" lay.ix " y94 w" lay.colW " Checked" (priHdrInfo.supported && OLED_HDR_SDR_Mode_Enabled), "Separate HDR/SDR profiles")
@@ -4783,6 +4822,8 @@ OpenSettingsGui(initialTab := 0) {
             sldPriFade.Value := 350,
             txtPriFade.Text := "350 ms",
             chkPriGentle.Value := 0,
+            chkPriWakeAll.Value := 0,
+            SyncWakeAllChecks(chkPriWakeAll),
             SetControlsEnabled(allMainCtrls, true),
             swEntry := EnsureHdrSwitchEntry(swPriHdr, priIdx, priHdrInfo.supported, liveHdr, true),
             UpdateSdrHdrSwitchVisual(swPriHdr, priHdrInfo.supported, IsObject(swEntry) ? swEntry.enabled : liveHdr, true),
@@ -5054,9 +5095,10 @@ OpenSettingsGui(initialTab := 0) {
             : "Needs Windows 11 version 22H2 (build 22621) or newer.")
 
         AddSectionBox(g, lay.bx, 112, lay.bw, 56, "Startup", UI_Dark_Mode)
-        stW1 := Round(lay.iw * 0.34)
-        stW2 := Round(lay.iw * 0.30)
-        stW3 := lay.iw - stW1 - stW2
+        stW1 := Round(lay.iw * 0.27)
+        stW2 := Round(lay.iw * 0.23)
+        stW3 := Round(lay.iw * 0.27)
+        stW4 := lay.iw - stW1 - stW2 - stW3
         chkStartWin := g.AddCheckbox("x" lay.ix " y136 w" stW1 " Checked" (Start_With_Windows || IsStartupRegistryEnabled()), "Start with Windows")
         StyleControlTheme(chkStartWin, UI_Dark_Mode)
         RegisterTip(chkStartWin, "Automatically runs OLED Engine when you sign in to Windows.")
@@ -5071,6 +5113,11 @@ OpenSettingsGui(initialTab := 0) {
         StyleControlTheme(chkRunAdmin, UI_Dark_Mode)
         RegisterTip(chkRunAdmin, "Starts OLED Engine with administrator rights (Windows asks for permission at each start). Needed only if it must control windows of apps that run as administrator.")
         chkRunAdmin.OnEvent("Click", OnRunAdminToggle)
+
+        chkHideTray := g.AddCheckbox("x" (lay.ix + stW1 + stW2 + stW3) " y136 w" stW4 " Checked" Hide_Tray_Icon, "Hide tray icon")
+        StyleControlTheme(chkHideTray, UI_Dark_Mode)
+        RegisterTip(chkHideTray, "Hides the OLED Engine tray icon. Open Settings with the Open Settings hotkey (Hotkeys tab, default Left Ctrl+Left Alt+S). The icon is only hidden while that hotkey is registered.")
+        chkHideTray.OnEvent("Click", MarkSettingsDirty)
 
         AddSectionBox(g, lay.bx, 174, lay.bw, 144, "Tray Menu Items", UI_Dark_Mode)
         lvColors := (UI_Dark_Mode ? "cFFFFFF" : "c000000") " Background" Format("{:06X}", ThemeSurfaceRgb)
@@ -5392,7 +5439,7 @@ OpenSettingsGui(initialTab := 0) {
             StyleControlTheme(hkCtrl, UI_Dark_Mode)
             StyleControlTheme(btnClr, UI_Dark_Mode)
 
-            hkTip := "Press a key or shortcut to toggle Dim / Blackout on Monitor " mIdx " using its configured Dim Level slider."
+            hkTip := "Press a key or shortcut to toggle Dim / Blackout on Monitor " mIdx " using its configured Dim Level slider. The same key can be used on several monitors to toggle them together."
             RegisterTip(lblHk, hkTip)
             RegisterTip(hkCtrl, hkTip)
 
@@ -5405,12 +5452,14 @@ OpenSettingsGui(initialTab := 0) {
 
         ; --- Utility hotkeys: empty = predefined default ---
         UtilityHkCtrls.Clear()
-        boxUtil := AddSectionBox(g, lay.bx, hkY, lay.bw, 28 + 4 * 34 + 40, "Utility Hotkeys", UI_Dark_Mode)
+        boxUtil := AddSectionBox(g, lay.bx, hkY, lay.bw, 28 + 6 * 34 + 40, "Utility Hotkeys", UI_Dark_Mode)
         utilY := hkY + 28
-        for utilItem in [["CursorRestore", "Restore Cursor", "Left Ctrl+Left Alt+C"]
+        for utilItem in [["OpenSettings", "Open Settings", "Left Ctrl+Left Alt+S"]
+                       , ["CursorRestore", "Restore Cursor", "Left Ctrl+Left Alt+C"]
                        , ["Diagnostics", "Diagnostic Report", "Left Ctrl+Left Alt+H"]
                        , ["DevReload", "Reload Script", "Left Ctrl+Left Alt+R"]
-                       , ["Peek", "Peek (hold)", ""]] {
+                       , ["Peek", "Peek (hold)", ""]
+                       , ["ToggleAll", "Toggle All Monitors", ""]] {
             lblU := g.AddText("x42 y" (utilY + 3) " w144 +0x100", utilItem[2])
             hkU := g.AddHotkey("x192 y" utilY " w" hkW, GetUtilityHotkeyVar(utilItem[1]))
             btnU := g.AddButton("x" (192 + hkW + 8) " y" (utilY - 1) " w66 h24", "Clear")
@@ -5419,6 +5468,8 @@ OpenSettingsGui(initialTab := 0) {
             StyleControlTheme(btnU, UI_Dark_Mode)
             tipU := (utilItem[1] = "Peek")
                 ? "Hold this key to undim every screen. When you let go, the screens dim again at once (no waiting for the idle timer). Leave empty to turn Peek off."
+                : (utilItem[1] = "ToggleAll")
+                ? "One key that toggles Dim / Blackout on every monitor at once, each with its own Dim Level. If any monitor is dimmed, it wakes them. Leave empty to turn it off."
                 : "Custom shortcut for " utilItem[2] ". Leave empty to use the default (" utilItem[3] ")."
             RegisterTip(lblU, tipU)
             RegisterTip(hkU, tipU)
@@ -5427,9 +5478,9 @@ OpenSettingsGui(initialTab := 0) {
             AddUtilityHkCtrl(utilItem[1], hkU)
             utilY += 34
         }
-        txtUtilHint := g.AddText("x42 y" (utilY + 2) " w" lay.iw " +0x100", "Empty = default (Left Ctrl + Left Alt + C / H / R). Peek has no default: empty = off. Right Alt / AltGr is never used.")
+        txtUtilHint := g.AddText("x42 y" (utilY + 2) " w" lay.iw " +0x100", "Empty = default (Left Ctrl + Left Alt + S / C / H / R). Peek and Toggle All Monitors have no default: empty = off. Right Alt / AltGr is never used.")
         StyleControlTheme(txtUtilHint, UI_Dark_Mode, true)
-        hkY += 28 + 4 * 34 + 40 + 8
+        hkY += 28 + 6 * 34 + 40 + 8
 
         btnResetHk := g.AddButton("x28 y" (hkY + 6) " w116 h26", "Reset Defaults")
         StyleControlTheme(btnResetHk, UI_Dark_Mode)
@@ -5515,18 +5566,33 @@ OpenSettingsGui(initialTab := 0) {
         boxLog := AddSectionBox(g, lay.bx, aboutY, lay.bw, 24 + logEditH + 14, logTitleText, UI_Dark_Mode)
         txtLogTitle := boxLog.title
         changelogEntries := [
+            ["Version", "2.3.0"],
+            ["New", "Per-Monitor Browser Dimming & Custom Zones: Configure Browser Dimming and Custom Zones independently per display. Dragging a zoned window onto an unassigned monitor automatically hides its zones and restores them when moved back."],
+            ["New", "Multi-Zone Selection & Per-Zone Controls: Draw or select multiple zones in a single session instead of configuring one app at a time. Each zone now supports its own exclusive Dim Level, Fade speed, Blackout toggle, edge feathering, and customizable re-dim delay after hover-clear."],
+            ["New", "Browser Dimming Feathering & Expanded Browser Support: Added smooth edge feathering to Browser Dimming along with support for Yandex Browser, DuckDuckGo, and additional browsers."],
+            ["New", "Mouse Scroll Activity & Wake: Scrolling the mouse wheel now resets the idle timer to prevent dimming while reading and wakes dimmed or blacked-out screens."],
+            ["New", "Wake All Monitors on Input: Added an option for Move / Click / Scroll wake to wake all connected monitors simultaneously regardless of which display the cursor is on."],
+            ["New", "All-Monitors Dim / Blackout Hotkey: Added a single global hotkey to toggle dim or blackout across all monitors at once."],
+            ["New", "Hide Tray Icon Mode & Settings Hotkey: Added a Hide tray icon option under General that keeps all background protections running silently, paired with a dedicated hotkey to reopen the Settings window."],
+            ["Fixes", "Zone Editing & Toggle Persistence: Fixed custom zone bounds, Invert states, and saved toggle options (such as Hover to Clear) failing to update or display properly until toggling the Zones feature off and back on."],
+            ["Fixes", "Text Selection in Zoned Windows: Fixed mouse interaction and text selection being blocked inside zoned application windows, both inside and outside defined zone boundaries."],
+            ["Fixes", "Maximized vs. Fullscreen Call & Stream Detection: Fixed communication and streaming apps (such as Microsoft Teams, Google Meet, Discord, and Root) being misidentified when maximized, properly distinguishing windowed, maximized, and fullscreen states so active calls and fullscreen live streams never dim."],
+            ["Fixes", "Fullscreen App Dimming: Fixed fullscreen applications failing to auto-dim on schedule or respond to manual dim hotkeys."],
+            ["Fixes", "Desktop Icon State on Startup: Fixed OLED Engine forcing desktop icons visible on launch when desktop icons are disabled in Windows."],
+            ["Performance", "Zone Rendering & Input Hook Optimizations: Improved custom zone and hover transition smoothness and stability while reducing background tracking overhead."],
+            ["Improvements", "Collapsible Zones Table with App Icons: Redesigned the Zones list to group zones under collapsible per-app rows with executable icons and a cleaner structured settings layout."],
             ["Version", "2.2.0"],
             ["New", "Live Tray Icon & Countdown Tooltip: The system tray icon now updates dynamically to reflect Active, Gentle Dim, Dimmed, Paused, and Never Dim states (alongside yellow and red pixel refresh reminders), with a live idle countdown in the hover tooltip."],
-            ["New", "Tray Icon Visual Guide: Added a Tray Icon Guide button inside Help & About -> Quick Help & Controls that opens a live preview window showing each icon state in your current accent color."],
+            ["New", "Tray Icon Visual Guide: Added a Tray Icon Guide inside Help & About -> Quick Help & Controls."],
             ["New", "Stats Graph View & CSV Export: Added an interactive graph view for visualizing usage trends and one-click CSV export for saving or analyzing stats externally."],
             ["New", "Peek Hotkey: Hold a dedicated hotkey to temporarily undim all screens for a quick glance, then release to return to dimmed immediately without waiting for the idle timer."],
-            ["New", "Panic / Safe-Mode Hotkey: Instantly removes all active dim and blackout overlays, restores the cursor and desktop icons, and pauses dimming as a one-key escape hatch."],
+            ["New", "Peek Hotkey: Hold a dedicated hotkey to temporarily undim all screens for a quick glance, then release to return to dimmed immediately without waiting for the idle timer."],
             ["New", "Meeting & Screen-Share Detection: Automatically treats active Microsoft Teams, Zoom, and OBS capture sessions as Never Dim so your display never darkens mid-call or mid-recording."],
             ["New", "Settings Export / Import & Per-Tab Reset: Back up your configuration, transfer it to another PC, or reset individual settings tabs without wiping your entire setup."],
             ["New", "Custom Zones — Invert & Per-Edge Offsets: Added an Invert option to dim the entire window except the configured zone (ideal for padded browser viewports like Zen Browser), plus individual pixel offset controls for each window edge."],
+            ["New", "Redesigned Stats Tab: Overhauled the layout to show all 5 monitors at once with per-monitor filtering and multi-interval weekly reports."],
             ["New", "Taskbar Dimming — Darken Mode: Added a new Darken mode for taskbar dimming and renamed the standard dim option to Transparent mode."],
-            ["New", "Trigger Games Reset: Added a Reset button to quickly clear all entries in the Trigger Games table."],
-            ["New", "Quick Feature Requests: Added a Submit a Feature button inside Help & About."],
+            ["New", "Revamped Live Status: Redesigned the Live Status view with a cleaner layout, clearer diagnostic breakdowns, executable icons next to active process names, and an active Gentle Dim indicator."],
             ["Fixes", "Video Detection Accuracy: Fixed fullscreen MPC-HC and MPC-BE pause detection, and eliminated false `"video playing / paused`" triggers in browsers caused by background apps, leftover states, closed tabs, or the YouTube home page."],
             ["Fixes", "Gentle Dim with Minimized Games: Fixed Gentle Dim skipping its gradual transition and fading immediately when a game is minimized on the desktop."],
             ["Fixes", "Multi-Monitor Manual Dimming: Fixed secondary monitors (Monitor 2+) failing to dim on schedule when Monitor 1 is manually dimmed or mid-Gentle Dim."],
@@ -5536,9 +5602,9 @@ OpenSettingsGui(initialTab := 0) {
             ["Fixes", "App Automation Reopen: Fixed configured applications not reopening properly after closing in App Automation."],
             ["Fixes", "HDR UI Visibility: Fixed invisible UI controls in HDR mode by automatically switching Mica/Acrylic glass backdrops to a solid dark background while HDR is active and restoring your chosen backdrop in SDR."],
             ["Performance", "General Code Optimizations."],
-            ["Improvements", "Redesigned Stats Tab: Overhauled the layout to show all 5 monitors at once with per-monitor filtering and multi-interval weekly reports."],
-            ["Improvements", "Revamped Live Status: Redesigned the Live Status view with a cleaner layout, clearer diagnostic breakdowns, executable icons next to active process names, and an active Gentle Dim indicator."],
-            ["Improvements", "Single-Monitor Edge Backdrop: Prevented the window backdrop from switching to the standard theme near screen edges on single-monitor setups while keeping the behavior on multi-monitor setups."],
+            ["Improvements", "Trigger Games Reset: Added a Reset button to quickly clear all entries in the Trigger Games table."],
+            ["Improvements", "Quick Feature Requests: Added a Submit a Feature button inside Help & About."],
+
             ["Version", "2.1.4"],
             ["New", "Windows 11 24H2+ HDR API: Added support so Auto Color Management (WCG) is no longer misread or toggled as HDR."],
             ["New", "Secondary Monitor Cursor Hiding: Extended idle cursor hiding to dimmed secondary monitors (Monitors 2+) and updated the cursor guard to keep them hidden."],
@@ -5781,6 +5847,7 @@ OpenSettingsGui(initialTab := 0) {
           collectAndApply := (closeAfter) => (
             SetSoundSelections(ddlDimSound.Text, ddlWakeSound.Text),
             SetWakeMode(MonitorGetPrimary(), ddlPriWake.Value),
+            SetWakeAllMonitors(chkPriWakeAll.Value),
             SetGentleDim(MonitorGetPrimary(), chkPriGentle.Value),
             CommitBrowserTab(),
             NeverDim.SetShare(chkShareNever.Value),
@@ -5800,7 +5867,7 @@ OpenSettingsGui(initialTab := 0) {
                 chkDeskHide.Value, chkCursorHide.Value, edtDeskIdle.Value, sldIconFade.Value,
                 chkStartWin.Value, chkStartMin.Value, chkCareTbar.Value,
                 edtCompGames.Value, edtExcludedProcs.Value, trayDraftRef, hkControlsMap,
-                edtMediaPlayers.Value, edtBrowsers.Value
+                edtMediaPlayers.Value, edtBrowsers.Value, chkHideTray.Value
             )
         )
 
@@ -5860,11 +5927,12 @@ BuildExtraMonitorTab(g, tabs, tabIdx, mIdx, darkMode) {
     hdrDimInit   := GetExtraMonSetting(mIdx, "HdrDimPercent")
     fadeMsInit   := GetExtraMonSetting(mIdx, "FadeMs")
 
-         chkAuto := g.AddCheckbox("x" lay.bx " y46 w" (lay.bw - 8 - 170) " Checked" autoInit, "Auto dim " monLabel " when idle   (off = manual only)")
+         chkAuto := g.AddCheckbox("x" lay.bx " y46 w" (lay.bw - 8 - 296) " Checked" autoInit, "Auto dim " monLabel " when idle   (off = manual only)")
     StyleControlTheme(chkAuto, darkMode)
     chkAuto.SetFont("s9.5 bold " (darkMode ? "cFFFFFF" : "c000000"), "Segoe UI")
     RegisterTip(chkAuto, "Master toggle for automatic idle dimming on " monLabel ". When OFF, only manual dim / blackout (hotkey or tray) works and the Dim Level below still applies to it.")
     ddlWake := AddWakeDropdown(g, lay, darkMode, mIdx, monLabel)
+    chkWakeAll := AddWakeAllCheckbox(g, lay, darkMode)
 
     boxHdrMode := AddSectionBox(g, lay.bx, 72, lay.bw, 84, "HDR && Display Mode", darkMode)
     chkHdrSdr := g.AddCheckbox("x" lay.ix " y94 w" lay.colW " Checked" hdrSdrInit, "Separate HDR/SDR profiles")
@@ -6086,6 +6154,7 @@ BuildExtraMonitorTab(g, tabs, tabIdx, mIdx, darkMode) {
         sldDark.Value := 73, txtDark.Text := "73%", chkBlk.Value := 0,
         sldHdrDark.Value := 73, txtHdrDark.Text := "73%", chkHdrBlk.Value := 0,
         sldFade.Value := 300, txtFade.Text := "300 ms", chkGentle.Value := 0,
+        chkWakeAll.Value := 0, SyncWakeAllChecks(chkWakeAll),
         SetControlsEnabled(allCtrls, true),
        curInfo := GetMonitorHdrInfo(mIdx),
         UpdateSdrHdrSwitchVisual(swMon, curInfo.supported, curInfo.enabled, true),
@@ -6105,7 +6174,7 @@ BuildExtraMonitorTab(g, tabs, tabIdx, mIdx, darkMode) {
         chkAuto: chkAuto, ddlWake: ddlWake, chkHdrSdr: chkHdrSdr, chkCompSdr: chkCompSdr,
         edtSdrDesk: edtSdrDesk, edtSdrNorm: edtSdrNorm, edtSdrComp: edtSdrComp, edtSdrPause: edtSdrPause,
         edtHdrDesk: edtHdrDesk, edtHdrNorm: edtHdrNorm, edtHdrComp: edtHdrComp, edtHdrPause: edtHdrPause,
-        sldDark: sldDark, sldHdrDark: sldHdrDark, sldFade: sldFade, chkGentle: chkGentle
+        sldDark: sldDark, sldHdrDark: sldHdrDark, sldFade: sldFade, chkGentle: chkGentle, chkWakeAll: chkWakeAll
     }
 }
 
@@ -7079,9 +7148,9 @@ CommitSettingsFromGui(
     deskHide, cursorHide, deskIdle, iconFade,
     startWin, startMin, tbarAutoHide,
     compList, exclList, trayItemsDraft, hkControlsMap,
-    mediaList?, browserList?
+    mediaList?, browserList?, hideTray?
 ) {
-    global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized
+    global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized, Hide_Tray_Icon
     global Taskbar_AutoHide_Enabled
     global UI_Dark_Mode, Debug_Log_Enabled, Debug_Log_Path, DefaultDebugLogPath, SettingsTabsCtrl
     global Primary_Auto_Enabled, OLED_HDR_SDR_Mode_Enabled, Comp_Game_Auto_SDR_Enabled, Active_HDR_Mode, cachedHdrState, lastHdrCheckTick
@@ -7149,6 +7218,7 @@ CommitSettingsFromGui(
     for mIdx, mc in extraMonTabCtrls {
         SetExtraMonSetting(mIdx, "Auto",          mc.chkAuto.Value)
         SetWakeMode(mIdx, mc.ddlWake.Value)
+        SetWakeAllMonitors(mc.chkWakeAll.Value)
         SetGentleDim(mIdx, mc.chkGentle.Value)
         SetExtraMonSetting(mIdx, "HdrSdrMode",    mc.chkHdrSdr.Value)
         SetExtraMonSetting(mIdx, "CompAutoSdr",   mc.chkCompSdr.Value)
@@ -7171,6 +7241,9 @@ Desktop_Hide_Enabled          := !!deskHide
     Icon_Fade_Ms                  := Max(0, Min(2000, Integer(iconFade)))
     Start_With_Windows            := !!startWin
     Start_Minimized               := !!startMin
+    if IsSet(hideTray) {
+        Hide_Tray_Icon            := !!hideTray    ; [hide-tray] applied by RegisterUtilityHotkeys (CommitUtilityHotkeys below)
+    }
        wasTbarAutoHide := Taskbar_AutoHide_Enabled
     Taskbar_AutoHide_Enabled      := !!tbarAutoHide
     SyncStartupRegistry(Start_With_Windows)
@@ -7197,8 +7270,8 @@ Desktop_Hide_Enabled          := !!deskHide
     for mIdx, hkCtrl in hkControlsMap {
         SetMonitorHotkeyVar(mIdx, hkCtrl.Value)
     }
-    RegisterAllMonitorHotkeys()
     CommitUtilityHotkeys()
+    RegisterAllMonitorHotkeys()    ; after the utility values are stored: it also registers the Toggle All Monitors key
 
     TrayMenuItems := CloneTrayItems(trayItemsDraft)
     Tray_Menu_Config := SerializeTrayItems(TrayMenuItems)

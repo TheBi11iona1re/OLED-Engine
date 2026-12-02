@@ -294,6 +294,15 @@ StepDesktopIconFade() {
     }
 }
 
+; True unless the user disabled "Show desktop icons" in Windows (HideIcons = 1 in the Explorer Advanced key).
+; This is a Windows setting, so it is not changed by this app hiding the icon list with ShowWindow.
+AreWindowsDesktopIconsEnabled() {
+    try {
+        return RegRead("HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideIcons", 0) != 1
+    }
+    return true
+}
+
 ApplyDesktopListViewAlpha(lvHwnd, alpha) {
     if IsWindowHung(lvHwnd) {
         return    ; Explorer is busy: try again on the next tick instead of freezing with it
@@ -305,6 +314,11 @@ ApplyDesktopListViewAlpha(lvHwnd, alpha) {
         DllCall("RedrawWindow", "Ptr", lvHwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0585)
     }
     show := alpha > 0
+    ; [startup-icons-fix] Never force the icon list visible when the user turned desktop icons off in Windows
+    ; (right-click desktop > View > Show desktop icons). Explorer keeps that list hidden itself; SW_SHOWNA would override it.
+    if (show && !AreWindowsDesktopIconsEnabled()) {
+        return
+    }
     if (!!DllCall("IsWindowVisible", "Ptr", lvHwnd, "Int") != show) {
         DllCall("ShowWindow", "Ptr", lvHwnd, "Int", show ? 8 : 0)    ; SW_SHOWNA / SW_HIDE
     }

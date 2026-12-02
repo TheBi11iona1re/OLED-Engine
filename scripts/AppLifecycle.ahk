@@ -4,9 +4,10 @@
 ; Part of OLED Engine. Included by OLED_Engine.ahk (see its "FEATURE MODULES" block);
 ; do not run this file on its own. The code below was moved out of OLED_Engine.ahk unchanged.
 ;
-; Functions (7):
+; Functions (12):
 ;   RegisterSessionLockHook, UnregisterSessionLockHook, OnSessionChangeMsg, HasStartupArg,
-;   SyncStartupRegistry, IsStartupRegistryEnabled, CleanupOnExit
+;   SyncStartupRegistry, IsStartupRegistryEnabled, CleanupOnExit,
+;   [hide-tray] IsOpenSettingsHotkeyActive, ApplyHideTrayIcon, EnforceHideTrayIcon, InitHideTrayIcon, SetHideTrayIcon
 ; ==============================================================================
 
 RegisterSessionLockHook() {
@@ -122,4 +123,42 @@ CleanupOnExit(exitReason, exitCode) {
             try DllCall("DeleteObject", "Ptr", br)
         }
     }
+}
+
+; ------------------------------------------------------------------------------
+; [hide-tray] Hide the tray icon completely. Only the icon is hidden: dimming, idle engine, OLED care and every hotkey keep running.
+; The icon is only hidden while the Open Settings hotkey (Hotkeys.ahk, default Left Ctrl+Left Alt+S) is registered, so you cannot lock yourself out.
+; Setting: Hide_Tray_Icon (General tab checkbox; saved by SettingsStore.ahk).
+; ------------------------------------------------------------------------------
+IsOpenSettingsHotkeyActive() {
+    global RegisteredUtilityHotkeys
+    for item in RegisteredUtilityHotkeys {
+        if (item.HasProp("key") && item.key = "OpenSettings" && item.ok)
+            return true
+    }
+    return false
+}
+
+ApplyHideTrayIcon() {
+    global Hide_Tray_Icon
+    want := (Hide_Tray_Icon && IsOpenSettingsHotkeyActive())
+    try A_IconHidden := want
+}
+
+EnforceHideTrayIcon() {
+    global Hide_Tray_Icon
+    want := (Hide_Tray_Icon && IsOpenSettingsHotkeyActive())
+    if (!!A_IconHidden != want)    ; something re-added the icon (Explorer restart, icon refresh), or the hotkey got lost
+        try A_IconHidden := want
+}
+
+InitHideTrayIcon() {
+    ApplyHideTrayIcon()
+    SetTimer(EnforceHideTrayIcon, 1000)
+}
+
+SetHideTrayIcon(on) {
+    global Hide_Tray_Icon
+    Hide_Tray_Icon := !!on
+    ApplyHideTrayIcon()    ; saved to settings.ini / the script by SettingsStore.ahk when Apply finishes
 }

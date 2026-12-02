@@ -410,8 +410,12 @@ class NeverDim {
                     spans := (wl <= ml + 1 && wt <= mt + 1 && wr >= mr - 1 && wb >= mb - 1)
                     zoomed := DllCall("IsZoomed", "Ptr", cur, "Int")
                     caption := ((DllCall("GetWindowLongW", "Ptr", cur, "Int", -16, "UInt") & 0xC00000) = 0xC00000)
-                    if (zoomed && caption) {
-                        st := 2                                            ; maximized with a title bar
+                    ; [maximized-vs-fullscreen] A frameless app (Discord, Teams, Root ...) has no title bar, so maximized used to look
+                    ; fullscreen whenever the taskbar auto-hides (work area = whole monitor). Chromium / Electron un-maximize a window
+                    ; before going fullscreen, so a still-maximized window on a monitor with no taskbar strip is maximized, not fullscreen.
+                    workFull := (NumGet(mi, 20, "Int") <= ml + 1 && NumGet(mi, 24, "Int") <= mt + 1 && NumGet(mi, 28, "Int") >= mr - 1 && NumGet(mi, 32, "Int") >= mb - 1)
+                    if (zoomed && (caption || workFull)) {
+                        st := 2                                            ; maximized (with a title bar, or frameless with the taskbar hidden)
                     } else if spans {
                         st := 1                                            ; covers the whole monitor
                     } else if zoomed {

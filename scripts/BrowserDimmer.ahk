@@ -4,7 +4,7 @@
 ; Part of OLED Engine. Included by OLED_Engine.ahk (see its "FEATURE MODULES" block);
 ; do not run this file on its own. The code below was moved out of OLED_Engine.ahk unchanged.
 ;
-; Functions (14):
+; Functions (24, feather helpers added):
 ;   BrowserChromeApplySettings, BrowserChromeIsBrowserExe, BrowserChromeClass,
 ;   BrowserChromeIsMainWindow, BrowserMonitorDimEnabled, BrowserChromeScan, BrowserChromeCreate,
 ;   BrowserChromeClear, BrowserChromeRect, BrowserChromePlace, BrowserHasToolbarPopup,
@@ -27,7 +27,8 @@ BrowserChromeIsBrowserExe(exe) {
     static known := ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"
         , "chromium.exe", "thorium.exe", "arc.exe", "browser.exe", "whale.exe", "slimjet.exe", "maxthon.exe"
         , "iridium.exe", "catsxp.exe", "comet.exe", "dia.exe", "librewolf.exe", "waterfox.exe", "floorp.exe"
-        , "zen.exe", "mullvadbrowser.exe", "palemoon.exe", "basilisk.exe", "seamonkey.exe"]
+        , "zen.exe", "mullvadbrowser.exe", "palemoon.exe", "basilisk.exe", "seamonkey.exe"
+        , "duckduckgo.exe", "qqbrowser.exe", "ucbrowser.exe", "360chrome.exe"]
     for list in [Browser_Processes, known] {
         for p in list {
             if (p = exe) {
@@ -85,15 +86,17 @@ BrowserMonitorDimEnabled(monIdx) {
     return !!GetExtraMonSetting(monIdx, "Auto")
 }
 ; Adds overlays for new browser windows and removes those of closed / minimized ones.
-; Browsers on a monitor with dimming turned off get no overlay.
+; Browsers on a monitor with dimming turned off, or outside the monitors chosen on the Browser tab, get no overlay.
 BrowserChromeScan() {
     global BrowserOverlays, BrowserPreviewUntil
     found := Map()
-    preview := (A_TickCount < BrowserPreviewUntil)     ; the Browser tab preview shows on every monitor
+    preview := (A_TickCount < BrowserPreviewUntil)     ; the Browser tab preview ignores the per-monitor Auto dim switch, but not the chosen monitors
     for hwnd in WinGetList() {
         try {
             if BrowserChromeIsMainWindow(hwnd) {
-                if (preview || BrowserMonitorDimEnabled(GetWindowMonitorIndex(hwnd))) {
+                winMon := GetWindowMonitorIndex(hwnd)
+                ; [browser-monitor-fix] The "Browser dimming on" monitor choice (Browser tab) was saved but never checked here
+                if (ZoneDimming.BrowserMonitorAllowed(winMon) && (preview || BrowserMonitorDimEnabled(winMon))) {
                     found[hwnd] := true
                 }
             }
@@ -106,6 +109,7 @@ BrowserChromeScan() {
         }
     }
     for hwnd in gone {
+        try BrowserChromeFreeMask(BrowserOverlays[hwnd])
         try BrowserOverlays[hwnd].ov.Destroy()
         BrowserOverlays.Delete(hwnd)
     }
@@ -121,26 +125,167 @@ BrowserChromeScan() {
     }
 }
 
-BrowserChromeCreate(hwnd) {
+; per = true: the overlay uses a per-pixel alpha mask (UpdateLayeredWindow) so its bottom edge can be feathered.
+; A window that was given SetLayeredWindowAttributes can never use UpdateLayeredWindow, so the two modes need two different windows.
+BrowserChromeNewOv(per) {
     oldCtx := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")
     try {
         ov := Gui("-Caption +ToolWindow -DPIScale +E0x20 +E0x80000 +E0x08000000", "")
         ov.BackColor := "000000"
-        DllCall("SetLayeredWindowAttributes", "Ptr", ov.Hwnd, "UInt", 0, "UChar", 0, "UInt", 2)
+        if !per {
+            DllCall("SetLayeredWindowAttributes", "Ptr", ov.Hwnd, "UInt", 0, "UChar", 0, "UInt", 2)
+        }
         DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", ov.Hwnd, "UInt", 3, "Int*", 1, "UInt", 4)    ; no show / hide animation
     } finally {
         if oldCtx {
             DllCall("SetThreadDpiAwarenessContext", "Ptr", oldCtx, "Ptr")
         }
     }
+    return ov
+}
+
+BrowserChromeCreate(hwnd) {
+    ov := BrowserChromeNewOv(false)
+    proc := ""
+    try proc := WinGetProcessName(hwnd)
     return { hwnd: hwnd, ov: ov, alpha: 0, shownAlpha: -1, shown: false, typing: false, mon: 0, off: -1
-        , x: 0, y: 0, w: 0, h: 0, gx: 0, gy: 0, gw: 0, gh: 0, last: A_TickCount
-        , sizeKey: "", measTick: 0, popTick: 0, pop: false }
+        , x: 0, y: 0, w: 0, h: 0, bh: 0, gx: 0, gy: 0, gw: 0, gh: 0, last: A_TickCount
+        , sizeKey: "", measTick: 0, popTick: 0, pop: false
+        , proc: proc, fe: 0, per: false, hbm: 0, mdc: 0, obm: 0, mkey: "", built: false }
+}
+
+; Switches an overlay between plain uniform alpha and the feathered per-pixel mode (a new window is needed for that)
+BrowserChromeSetMode(e, per) {
+    if (e.per = per) {
+        return
+    }
+    BrowserChromeFreeMask(e)
+    try e.ov.Destroy()
+    e.ov := BrowserChromeNewOv(per)
+    e.per := per
+    e.shown := false
+    e.shownAlpha := -1
+    e.gw := 0
+    e.gh := 0
+}
+
+BrowserChromeFreeMask(e) {
+    if !e.HasProp("mdc") {
+        return
+    }
+    if e.mdc {
+        if e.obm {
+            DllCall("gdi32\SelectObject", "Ptr", e.mdc, "Ptr", e.obm)
+        }
+        DllCall("gdi32\DeleteDC", "Ptr", e.mdc)
+    }
+    if e.hbm {
+        DllCall("gdi32\DeleteObject", "Ptr", e.hbm)
+    }
+    e.mdc := 0
+    e.hbm := 0
+    e.obm := 0
+    e.built := false
+    e.mkey := ""
+}
+
+; smoothstep ramp, index 1 = fully clear ... n = nearly solid
+BrowserRamp(n) {
+    a := []
+    Loop n {
+        t := (A_Index - 0.5) / n
+        a.Push(t * t * (3 - 2 * t))
+    }
+    return a
+}
+
+BrowserFillSpan(ptr, count, val) {
+    if (count < 1) {
+        return
+    }
+    NumPut("UInt", val, ptr, 0)
+    done := 1
+    while (done < count) {
+        n := Min(done, count - done)
+        DllCall("kernel32\RtlMoveMemory", "Ptr", ptr + done * 4, "Ptr", ptr, "UPtr", n * 4)
+        done += n
+    }
+}
+
+; Ramp height of the feathered bottom edge in the current overlay size
+BrowserChromeRampRows(e) {
+    return Min(Abs(e.fe), Max(0, e.h - 1))
+}
+
+; Black mask: solid rows on top, then BrowserChromeRampRows rows fading out towards the bottom edge. True when (re)built.
+BrowserChromeEnsureMask(e) {
+    w := e.w
+    h := e.h
+    n := BrowserChromeRampRows(e)
+    key := w "x" h "|" n
+    if (e.built && key = e.mkey) {
+        return false
+    }
+    BrowserChromeFreeMask(e)
+    stride := w * 4
+    hdc := DllCall("GetDC", "Ptr", 0, "Ptr")
+    bi := Buffer(40, 0)
+    NumPut("UInt", 40, bi, 0)
+    NumPut("Int", w, bi, 4)
+    NumPut("Int", -h, bi, 8)
+    NumPut("UShort", 1, bi, 12)
+    NumPut("UShort", 32, bi, 14)
+    bits := 0
+    hbm := DllCall("gdi32\CreateDIBSection", "Ptr", hdc, "Ptr", bi, "UInt", 0, "Ptr*", &bits, "Ptr", 0, "UInt", 0, "Ptr")
+    mdc := DllCall("gdi32\CreateCompatibleDC", "Ptr", hdc, "Ptr")
+    DllCall("ReleaseDC", "Ptr", 0, "Ptr", hdc)
+    if (!hbm || !bits || !mdc) {
+        if hbm {
+            DllCall("gdi32\DeleteObject", "Ptr", hbm)
+        }
+        if mdc {
+            DllCall("gdi32\DeleteDC", "Ptr", mdc)
+        }
+        return false
+    }
+    e.obm := DllCall("gdi32\SelectObject", "Ptr", mdc, "Ptr", hbm, "Ptr")
+    e.hbm := hbm
+    e.mdc := mdc
+    solid := Max(1, h - n)
+    BrowserFillSpan(bits, w, 0xFF000000)
+    Loop solid - 1 {
+        DllCall("kernel32\RtlMoveMemory", "Ptr", bits + A_Index * stride, "Ptr", bits, "UPtr", stride)
+    }
+    ramp := BrowserRamp(n)
+    Loop n {
+        j := A_Index - 1
+        BrowserFillSpan(bits + (solid + j) * stride, w, Round(255 * ramp[n - j]) << 24)
+    }
+    e.mkey := key
+    e.built := true
+    return true
+}
+
+; withBitmap: hand the mask to the window; otherwise only change the overall opacity (the fade)
+BrowserChromeULW(e, withBitmap) {
+    blend := Buffer(4, 0)
+    NumPut("UChar", e.alpha, blend, 2)    ; SourceConstantAlpha: dim level x fade
+    NumPut("UChar", 1, blend, 3)          ; AC_SRC_ALPHA: use the per-pixel alpha of the mask
+    if withBitmap {
+        sz := Buffer(8, 0)
+        NumPut("Int", e.w, sz, 0)
+        NumPut("Int", e.h, sz, 4)
+        src := Buffer(8, 0)
+        DllCall("UpdateLayeredWindow", "Ptr", e.ov.Hwnd, "Ptr", 0, "Ptr", 0, "Ptr", sz, "Ptr", e.mdc, "Ptr", src, "UInt", 0, "Ptr", blend, "UInt", 2)
+    } else {
+        DllCall("UpdateLayeredWindow", "Ptr", e.ov.Hwnd, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr", 0, "UInt", 0, "Ptr", blend, "UInt", 2)
+    }
 }
 
 BrowserChromeClear() {
     global BrowserOverlays
     for hwnd, e in BrowserOverlays {
+        try BrowserChromeFreeMask(e)
         try e.ov.Destroy()
     }
     BrowserOverlays := Map()
@@ -245,11 +390,27 @@ BrowserChromeRect(e) {
         fallback := (A_TickCount < BrowserPreviewUntil) ? BrowserPreviewH : Browser_Dim_FallbackH
         off := Round(fallback * scale)
     }
+    if (e.proc = "") {
+        try e.proc := WinGetProcessName(hwnd)
+    }
+    feather := 0
+    try feather := Round(ZoneDimming.ResolveFeather(e.proc) * scale)
     e.x := L
     e.y := T
     e.w := R - L
     e.h := Min(off, B - T)
-    return (e.h >= 6 && e.w >= 100)
+    e.bh := e.h                      ; the toolbar strip itself (hover / popup checks use this, not the feather)
+    if (e.h < 6 || e.w < 100) {
+        return false
+    }
+    ; feather of the bottom edge: positive = the dim fades out BELOW the strip, negative = the strip itself fades out upwards
+    if (feather > 0) {
+        feather := Min(feather, Max(0, (B - T) - e.h))
+        e.h += feather
+    }
+    e.fe := feather
+    BrowserChromeSetMode(e, feather != 0)
+    return true
 }
 
 ; Shows / hides / moves one overlay and keeps it owned directly above its browser window
@@ -268,14 +429,20 @@ BrowserChromePlace(e) {
         e.shown := false
     }
     if (e.alpha != e.shownAlpha) {
-        DllCall("SetLayeredWindowAttributes", "Ptr", ovHwnd, "UInt", 0, "UChar", e.alpha, "UInt", 2)
+        if !e.per {
+            DllCall("SetLayeredWindowAttributes", "Ptr", ovHwnd, "UInt", 0, "UChar", e.alpha, "UInt", 2)
+        } else if e.built {
+            BrowserChromeULW(e, false)
+        }
         e.shownAlpha := e.alpha
     }
     prev := DllCall("GetWindow", "Ptr", e.hwnd, "UInt", 3, "Ptr")        ; the window right above the browser
     changed := (!e.shown || e.gx != e.x || e.gy != e.y || e.gw != e.w || e.gh != e.h)
-    if (!changed && prev = ovHwnd) {
+    maskStale := (e.per && (!e.built || e.mkey != (e.w "x" e.h "|" BrowserChromeRampRows(e))))
+    if (!changed && !maskStale && prev = ovHwnd) {
         return
     }
+    wasShown := e.shown
     flags := 0x0050        ; SWP_NOACTIVATE | SWP_SHOWWINDOW
     after := 0
     if (prev = ovHwnd) {
@@ -286,6 +453,12 @@ BrowserChromePlace(e) {
         after := -1        ; HWND_TOPMOST if browser itself is AlwaysOnTop
     }
     DllCall("SetWindowPos", "Ptr", ovHwnd, "Ptr", after, "Int", e.x, "Int", e.y, "Int", e.w, "Int", e.h, "UInt", flags)
+    if e.per {
+        rebuilt := BrowserChromeEnsureMask(e)
+        if (rebuilt || !wasShown) {
+            BrowserChromeULW(e, true)
+        }
+    }
     e.shown := true
     e.gx := e.x
     e.gy := e.y
@@ -300,7 +473,7 @@ BrowserHasToolbarPopup(hwnd, e) {
     cls := Buffer(128, 0)
     dpi := DllCall("GetDpiForWindow", "Ptr", hwnd, "UInt")
     scale := (dpi ? dpi : 96) / 96
-    maxPopupTop := e.y + e.h + Round(120 * scale)
+    maxPopupTop := e.y + e.bh + Round(120 * scale)
     for pop in WinGetList() {
         if (pop = hwnd) {
             continue
@@ -428,7 +601,7 @@ BrowserIsAddressBarFocused(e) {
         }
         midX := (l + r) // 2
         midY := (t + b) // 2
-        lastRes := (midX >= e.x && midX < e.x + e.w && midY >= e.y && midY < e.y + e.h) ? 1 : 0
+        lastRes := (midX >= e.x && midX < e.x + e.w && midY >= e.y && midY < e.y + e.bh) ? 1 : 0
         return lastRes
     } catch {
         lastRes := -1
@@ -527,7 +700,7 @@ BrowserChromeTick() {
                     continue
                 }
                 isFg := (fgOwner = hwnd)
-                inStrip := (cx >= e.x && cx < e.x + e.w && cy >= e.y && cy < e.y + e.h)
+                inStrip := (cx >= e.x && cx < e.x + e.w && cy >= e.y && cy < e.y + e.bh)
                 hoverStrip := (inStrip && (underOwner = hwnd || underRoot = hwnd))
                 hasPopup := false
                 if isFg {

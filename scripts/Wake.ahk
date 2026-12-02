@@ -11,6 +11,18 @@
 ;   ProcessManualPrimaryWake, IsGamepadActive, LoadXInputLibrary
 ; ==============================================================================
 
+; [wheel-wake] Mouse-wheel ticks (the idle timer never saw them). The hotkeys only store a timestamp, and the ~ prefix lets the scroll
+; through untouched. CheckIdleActivity and FastWakePoll compare lastWheelTick with the last value they saw.
+#HotIf
+~*WheelUp::
+~*WheelDown::
+~*WheelLeft::
+~*WheelRight::
+{
+    global lastWheelTick
+    lastWheelTick := A_TickCount
+}
+
 IsAnyDimOrHideActive() {
     global isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed, currentPrimaryAlpha, targetPrimaryAlpha
     global isManualExtraDimOn, isAutoExtraDimmed, manualExtraMonSet, currentExtraAlpha, targetExtraAlpha
@@ -59,8 +71,8 @@ SetWakePoll(enable) {
 FastWakePoll(resetBaseline := false) {
     global isSessionLocked, areDesktopIconsHidden, lastDesktopIconActiveTick, wakeHookInitX, wakeHookInitY, MANUAL_WAKE_MOVE_PX
     global isManualExtraDimOn, manualExtraMonSet, isAutoExtraDimmed
-    global isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed
-    static primWasDim := false
+    global isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed, lastWheelTick
+    static primWasDim := false, seenWheelTick := 0
     static prevIdle := 0, prevL := false, prevR := false, prevX := -99999, prevY := -99999
     static rcL := 0, rcT := 0, rcR := 0, rcB := 0, rectTick := 0
 
@@ -78,12 +90,13 @@ FastWakePoll(resetBaseline := false) {
     if (isPeekActive && !resetBaseline) {    ; [peek] the Peek key is held: no wake detection meanwhile (Hotkeys.ahk)
         return
     }
-    if (!resetBaseline && IsScriptWindowDrag()) {    ; [smooth-2]
+    if (!resetBaseline && (IsScriptWindowDrag() || IsWindowDragActive())) {    ; [smooth-2] [drag-lag] also while ANY window is being dragged: this 40 ms poll (cursor guard, icon enforce) made the pointer lag
         return
     }
 
  if resetBaseline {
         prevIdle := A_TimeIdlePhysical
+        seenWheelTick := lastWheelTick
         prevL := GetKeyState("LButton", "P")
         prevR := GetKeyState("RButton", "P")
         pt0 := Buffer(8, 0)
@@ -147,6 +160,8 @@ FastWakePoll(resetBaseline := false) {
     }
     prevL := lDown
     prevR := rDown
+    wheelNow := (lastWheelTick != seenWheelTick)    ; [wheel-wake] a scroll since the previous poll counts like a click
+    seenWheelTick := lastWheelTick
 
     ; Left or right click on empty desktop space brings the icons back
     if ((lPress || rPress) && areDesktopIconsHidden && IsPointInDesktopShell(curX, curY)) {
@@ -170,18 +185,18 @@ FastWakePoll(resetBaseline := false) {
             CursorRevealTick(true)
             ; Secondary monitor: a click always wakes. Plain mouse movement also wakes a MANUALLY dimmed / blacked-out monitor
             ; (the grace window and the move threshold keep jitter from doing it).
-            if (lPress || rPress) {
+            if (lPress || rPress || wheelNow) {
                 TriggerInstantWake(curX, curY, true, false)
             } else if (isManualExtraDimOn || manualExtraMonSet.Count > 0 || isAutoExtraDimmed) {
                 TriggerInstantWake(curX, curY, false, false)
             }
         } else {
             CursorRevealTick(true)
-            TriggerInstantWake(curX, curY, !!(lPress || rPress), false)
+            TriggerInstantWake(curX, curY, !!(lPress || rPress || wheelNow), false)
         }
-   } else if ((idleDropped && samePos) || lPress || rPress) {
+   } else if ((idleDropped && samePos) || lPress || rPress || wheelNow) {
         ; key press, click or wheel without the cursor moving
-        TriggerInstantWake(curX, curY, true, !(lPress || rPress))
+        TriggerInstantWake(curX, curY, true, !(lPress || rPress || wheelNow))
     }
 }
 
@@ -331,7 +346,74 @@ if onExtraNow {
         }
     }
 
+    ; [wake-all] a mouse wake on any monitor wakes every dimmed monitor when the toggle is on
+    if !isKeyboard {
+        WakeAllMonitorsNow(now)
+    }
     SyncWakeHooks()
+}
+
+; [wake-all] Wakes Monitor 1 and every extra monitor at once (only when "Wake all monitors" is ticked).
+; Manual dims still respect their short grace window so the hotkey press itself does not undo them.
+WakeAllMonitorsNow(now := 0) {
+    global isManualBlackoutOn, isManualPrimaryDimOn, isAutoPrimaryDimmed
+    global isManualExtraDimOn, isAutoExtraDimmed, manualExtraMonSet, extraMonDimmedSet
+    global manualPrimaryStartTick, manualExtraStartTick, manualExtraMonStartTick, manualExtraMonAnchorPt
+    global extraMonLastActiveTick, lastExtraActiveTick, MANUAL_WAKE_GRACE_MS
+    static busy := false
+    if (busy || !GetWakeAllMonitors()) {
+        return
+    }
+    if (now = 0) {
+        now := A_TickCount
+    }
+    busy := true
+    try {
+        woke := false
+        if (isManualBlackoutOn || isManualPrimaryDimOn) {
+            if (now - manualPrimaryStartTick > MANUAL_WAKE_GRACE_MS) {
+                if isManualBlackoutOn {
+                    SetManualBlackout(false)
+                }
+                isManualPrimaryDimOn := false
+                isAutoPrimaryDimmed  := false
+                StartPrimaryOverlayFade(0)
+                ResetPrimaryIdleTimers(now)
+                woke := true
+            }
+        } else if isAutoPrimaryDimmed {
+            isAutoPrimaryDimmed := false
+            StartPrimaryOverlayFade(0)
+            ResetPrimaryIdleTimers(now)
+            woke := true
+        }
+        manualExtra := (isManualExtraDimOn || manualExtraMonSet.Count > 0)
+        if (manualExtra || isAutoExtraDimmed) {
+            if (!manualExtra || (now - manualExtraStartTick > MANUAL_WAKE_GRACE_MS)) {
+                isManualExtraDimOn := false
+                isAutoExtraDimmed  := false
+                manualExtraMonSet  := Map()
+                extraMonDimmedSet  := Map()
+                manualExtraMonStartTick.Clear()
+                manualExtraMonAnchorPt.Clear()
+                Loop GetDetectedMonitorCount() {
+                    extraMonLastActiveTick[A_Index] := now
+                }
+                lastExtraActiveTick := now
+                StartExtraFade(0)
+                ResetExtraIdleTimers(now)
+                woke := true
+            }
+        }
+        if woke {
+            UpdateCursorVisibility()
+            NotifyWakeEvent()
+            DebugLogEvent("Wake all monitors - mouse activity on one monitor")
+            SetupTrayMenu()
+        }
+    } finally {
+        busy := false
+    }
 }
 
 ; Records the toggle timestamp + cursor anchor for a manual Monitor 1 dim / blackout
@@ -462,7 +544,11 @@ ProcessManualExtraWake(now, hasCursorPos, curX, curY, activeExtraMon, inputHappe
         return false
     }
 
-    return WakeManualExtraMon(activeExtraMon, now)
+    woke := WakeManualExtraMon(activeExtraMon, now)
+    if woke {
+        WakeAllMonitorsNow(now)    ; [wake-all]
+    }
+    return woke
 }
 
 ; Manual Monitor 1 dim / blackout wakes only from interaction with Monitor 1 (after the grace window)
@@ -509,6 +595,9 @@ ProcessManualPrimaryWake(now, hasCursorPos, curX, curY, onExtraNow, inputHappene
     LogPrimaryWake(inputHappened ? "keyboard / mouse / controller input" : "mouse moved on Monitor 1")
     ResetPrimaryIdleTimers(now)
     SetupTrayMenu()
+    if (!inputHappened || clicked) {
+        WakeAllMonitorsNow(now)    ; [wake-all] mouse move / click only, not typing
+    }
     return true
 }
 

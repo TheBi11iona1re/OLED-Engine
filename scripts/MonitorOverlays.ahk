@@ -108,7 +108,14 @@ PositionPrimaryOverlay() {
     h := mBottom - mTop
     if (w > 0 && h > 0) {
         PrimaryOverlayGui.Show("x" mLeft " y" mTop " w" w " h" h " NA")
+        RaiseOverlayTopmost(PrimaryOverlayGui.Hwnd)
     }
+}
+
+; [fullscreen-fix] Show() alone does not lift an already-topmost overlay above a fullscreen game that is also topmost. Re-asserting HWND_TOPMOST
+; (no activate / move / resize) runs only when a dim starts, so it costs nothing while gaming.
+RaiseOverlayTopmost(hwnd) {
+    DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x0053)    ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
 }
 
 StartExtraFade(alphaTarget, customFadeMs := -1, previewMonIdx := 0) {
@@ -124,6 +131,10 @@ StartExtraFade(alphaTarget, customFadeMs := -1, previewMonIdx := 0) {
 
     if (targetExtraAlpha > 0) {
         EnsureExtraDimmerGuis(previewMonIdx)
+        for entry in ExtraDimmerGuis {
+            if (IsObject(entry) && !entry.removing)
+                RaiseOverlayTopmost(entry.gui.Hwnd)    ; [fullscreen-fix]
+        }
         SyncWakeHooks()
     }
 

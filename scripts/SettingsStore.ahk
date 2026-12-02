@@ -83,8 +83,20 @@ WakeEventAllowed(monIdx, isClick, isMove) {
     mode := GetWakeMode(monIdx)
     return (isClick && (mode & 2)) || (isMove && (mode & 1))
 }
+; [wake-all] One global switch: a Move / Click wake on ANY monitor wakes every dimmed monitor (off by default)
+WakeAllStore() {
+    static v := [false]
+    return v
+}
+GetWakeAllMonitors() {
+    return WakeAllStore()[1]
+}
+SetWakeAllMonitors(on) {
+    WakeAllStore()[1] := !!on
+}
 LoadWakeModes() {
     global IniPath
+    SetWakeAllMonitors(IniRead(IniPath, "WakeMode", "AllMonitors", "0") = "1")
     Loop 5 {
         v := IniRead(IniPath, "WakeMode", "Mon" A_Index, "3")
         SetWakeMode(A_Index, IsInteger(v) ? Integer(v) : 3)
@@ -92,6 +104,7 @@ LoadWakeModes() {
 }
 SaveWakeModes() {
     global IniPath
+    IniWrite(GetWakeAllMonitors() ? 1 : 0, IniPath, "WakeMode", "AllMonitors")
     Loop 5 {
         IniWrite(GetWakeMode(A_Index), IniPath, "WakeMode", "Mon" A_Index)
     }
@@ -353,7 +366,7 @@ LoadSettingsFromIni() {
     global OLED_Refresh_Reminder_Enabled
     global Dim_Sound_Enabled, Wake_Sound_Enabled, Sound_Volume_Step
     global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms
-    global Start_With_Windows, Start_Minimized
+    global Start_With_Windows, Start_Minimized, Hide_Tray_Icon
 
     LoadWakeModes()
     LoadGentleDims()
@@ -392,6 +405,7 @@ LoadSettingsFromIni() {
     Icon_Fade_Ms                  := ReadIniInt("General", "IconFade", IsSet(Icon_Fade_Ms) ? Icon_Fade_Ms : 300)
     Start_With_Windows            := ReadIniBool("General", "StartWin", IsSet(Start_With_Windows) ? Start_With_Windows : false)
     Start_Minimized               := ReadIniBool("General", "StartMin", IsSet(Start_Minimized) ? Start_Minimized : false)
+    Hide_Tray_Icon                := ReadIniBool("General", "HideTrayIcon", IsSet(Hide_Tray_Icon) ? Hide_Tray_Icon : false)
     LoadAppSettingsFromIni()
 }
 
@@ -402,7 +416,7 @@ SaveSettingsToIni() {
     global OLED_Refresh_Reminder_Enabled
     global Dim_Sound_Enabled, Wake_Sound_Enabled, Sound_Volume_Step
     global Desktop_Hide_Enabled, Cursor_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms
-    global Start_With_Windows, Start_Minimized
+    global Start_With_Windows, Start_Minimized, Hide_Tray_Icon
 
     DirCreate(ConfigDir)
 
@@ -438,6 +452,7 @@ SaveSettingsToIni() {
     IniWrite(IsSet(Icon_Fade_Ms) ? Icon_Fade_Ms : 300,                                        IniPath, "General", "IconFade")
     IniWrite((IsSet(Start_With_Windows) && Start_With_Windows) ? 1 : 0,                       IniPath, "General", "StartWin")
     IniWrite((IsSet(Start_Minimized) && Start_Minimized) ? 1 : 0,                             IniPath, "General", "StartMin")
+    IniWrite((IsSet(Hide_Tray_Icon) && Hide_Tray_Icon) ? 1 : 0,                               IniPath, "General", "HideTrayIcon")
     SaveAppSettingsToIni()
 }
 
@@ -456,9 +471,9 @@ LoadAppSettingsFromIni(force := false) {
     global OLED_Refresh_Reminder_Days, OLED_Refresh_Reminder_Hours, OLED_Refresh_Reminder_Minutes
     global OLED_Refresh_Popup_Monitor, OLED_Refresh_Alert_Style, OLED_Refresh_Popup_Sound
     global Dim_Sound_Name, Wake_Sound_Name, UI_Custom_Color, UI_Accent_Mode, UI_Accent_Color, UI_Backdrop
-    global Comp_Games_List, Excluded_Processes_List, Media_Players_List, Browsers_List, Tray_Menu_Config
+    global Comp_Games_List, Excluded_Processes_List, Media_Players_List, Browsers_List, Tray_Menu_Config, Default_Browser_Processes
     global Mon1_Hotkey, Mon2_Hotkey, Mon3_Hotkey, Mon4_Hotkey, Mon5_Hotkey
-    global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey
+    global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey, Util_ToggleAll_Hotkey, Util_OpenSettings_Hotkey
 
     if ((!A_IsCompiled && !force) || !FileExist(IniPath)) {
         return
@@ -496,6 +511,22 @@ LoadAppSettingsFromIni(force := false) {
     Excluded_Processes_List     := IniRead(IniPath, "App", "ExcludedList", Excluded_Processes_List)
     Media_Players_List          := IniRead(IniPath, "App", "MediaPlayersList", Media_Players_List)
     Browsers_List               := IniRead(IniPath, "App", "BrowsersList", Browsers_List)
+    ; [more-browsers] One time: a browser list saved by an older version gets the built-in browsers it lacks (Yandex, Zen, ...).
+    ; The version mark stops it from running again, so a browser you remove later stays removed.
+    if (Trim(Browsers_List) != "" && Integer(IniRead(IniPath, "App", "BrowsersListVer", "0")) < 2) {
+        haveBr := Map()
+        haveBr.CaseSense := "Off"
+        for item in StrSplit(Browsers_List, ",") {
+            haveBr[Trim(item)] := true
+        }
+        for exe in Default_Browser_Processes {
+            if !haveBr.Has(exe) {
+                Browsers_List := RTrim(Trim(Browsers_List), ", ") ", " exe
+            }
+        }
+        try IniWrite(Browsers_List, IniPath, "App", "BrowsersList")
+        try IniWrite(2, IniPath, "App", "BrowsersListVer")
+    }
     Tray_Menu_Config            := IniRead(IniPath, "App", "TrayMenuConfig", Tray_Menu_Config)
 
     Mon1_Hotkey                 := IniRead(IniPath, "App", "Mon1Hotkey", Mon1_Hotkey)
@@ -506,6 +537,8 @@ LoadAppSettingsFromIni(force := false) {
     Util_CursorRestore_Hotkey   := IniRead(IniPath, "App", "UtilCursorRestoreHotkey", Util_CursorRestore_Hotkey)
     Util_Diagnostics_Hotkey     := IniRead(IniPath, "App", "UtilDiagnosticsHotkey", Util_Diagnostics_Hotkey)
     Util_DevReload_Hotkey       := IniRead(IniPath, "App", "UtilDevReloadHotkey", Util_DevReload_Hotkey)
+    Util_ToggleAll_Hotkey       := IniRead(IniPath, "App", "UtilToggleAllHotkey", Util_ToggleAll_Hotkey)
+    Util_OpenSettings_Hotkey    := IniRead(IniPath, "App", "UtilOpenSettingsHotkey", Util_OpenSettings_Hotkey)
 }
 
 SaveAppSettingsToIni() {
@@ -519,7 +552,7 @@ SaveAppSettingsToIni() {
     global Dim_Sound_Name, Wake_Sound_Name, UI_Custom_Color, UI_Accent_Mode, UI_Accent_Color, UI_Backdrop
     global Comp_Games_List, Excluded_Processes_List, Media_Players_List, Browsers_List, Tray_Menu_Config
     global Mon1_Hotkey, Mon2_Hotkey, Mon3_Hotkey, Mon4_Hotkey, Mon5_Hotkey
-    global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey
+    global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey, Util_ToggleAll_Hotkey, Util_OpenSettings_Hotkey
 
     IniWrite(OLED_HDR_SDR_Mode_Enabled ? 1 : 0,  IniPath, "App", "HdrSdrMode")
     IniWrite(Comp_Game_Auto_SDR_Enabled ? 1 : 0, IniPath, "App", "CompAutoSdr")
@@ -563,6 +596,8 @@ SaveAppSettingsToIni() {
     IniWrite(Util_CursorRestore_Hotkey, IniPath, "App", "UtilCursorRestoreHotkey")
     IniWrite(Util_Diagnostics_Hotkey,   IniPath, "App", "UtilDiagnosticsHotkey")
     IniWrite(Util_DevReload_Hotkey,     IniPath, "App", "UtilDevReloadHotkey")
+    IniWrite(Util_ToggleAll_Hotkey,     IniPath, "App", "UtilToggleAllHotkey")
+    IniWrite(Util_OpenSettings_Hotkey,  IniPath, "App", "UtilOpenSettingsHotkey")
 }
 
 SaveSettingsToScript() {
@@ -588,11 +623,11 @@ SaveSettingsToScript() {
     DebugLogEvent("Save 1/5: ini written", "DEBUG")
     if (A_IsCompiled)
         return
-    global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized, Cursor_Hide_Enabled
+    global Desktop_Hide_Enabled, Desktop_Idle_Sec, Icon_Fade_Ms, Start_With_Windows, Start_Minimized, Hide_Tray_Icon, Cursor_Hide_Enabled
     global Comp_Games_List, Excluded_Processes_List, Tray_Menu_Config
     global Media_Players_List, Browsers_List
     global Mon1_Hotkey, Mon2_Hotkey, Mon3_Hotkey, Mon4_Hotkey, Mon5_Hotkey
-    global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey
+    global Util_CursorRestore_Hotkey, Util_Diagnostics_Hotkey, Util_DevReload_Hotkey, Util_ToggleAll_Hotkey, Util_OpenSettings_Hotkey
 
     try {
         code := FileRead(A_ScriptFullPath, "UTF-8")
@@ -690,6 +725,7 @@ SaveSettingsToScript() {
         SetScriptVar(&code, "Icon_Fade_Ms",                  Icon_Fade_Ms)
         SetScriptVar(&code, "Start_With_Windows",            Start_With_Windows ? "true" : "false")
         SetScriptVar(&code, "Start_Minimized",               Start_Minimized ? "true" : "false")
+        SetScriptVar(&code, "Hide_Tray_Icon",                Hide_Tray_Icon ? "true" : "false")
         SetScriptVar(&code, "Cursor_Hide_Enabled",           Cursor_Hide_Enabled ? "true" : "false")
         SetScriptVar(&code, "Comp_Games_List",               Comp_Games_List, true)
         SetScriptVar(&code, "Excluded_Processes_List",       Excluded_Processes_List, true)
@@ -705,6 +741,8 @@ SaveSettingsToScript() {
         SetScriptVar(&code, "Util_CursorRestore_Hotkey",     Util_CursorRestore_Hotkey, true)
         SetScriptVar(&code, "Util_Diagnostics_Hotkey",       Util_Diagnostics_Hotkey, true)
         SetScriptVar(&code, "Util_DevReload_Hotkey",         Util_DevReload_Hotkey, true)
+        SetScriptVar(&code, "Util_ToggleAll_Hotkey",         Util_ToggleAll_Hotkey, true)
+        SetScriptVar(&code, "Util_OpenSettings_Hotkey",      Util_OpenSettings_Hotkey, true)
 
                 ; Safe save: write a temp copy, check it, then swap it in
         DebugLogEvent("Save 3/5: values replaced in memory", "DEBUG")

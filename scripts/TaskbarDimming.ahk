@@ -351,6 +351,9 @@ class TaskbarDimming {
         if (busy || !this.running) {
             return
         }
+        if IsWindowDragActive() {    ; [drag-lag] a window is being dragged / resized: do nothing this tick
+            return
+        }
         busy := true
         try {
             this.DoTick()
