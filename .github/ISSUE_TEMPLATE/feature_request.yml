@@ -3,6 +3,30 @@ description: Suggest an idea or improvement for this project
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
+  - type: input
+    id: version
+    attributes:
+      label: OLED Engine Version
+      description: Found in the bottom-left corner of OLED Engine or under Help / About.
+      placeholder: "e.g., 2.2.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows Version & Build Number
+      description: You can check this by pressing Win + R and running winver.
+      placeholder: "e.g., Windows 11 25H2 (OS Build 26200.9974)"
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: GPU & Monitor Setup
+      description: Optional, helpful if your request involves multi-monitor, HDR, or display detection.
+      placeholder: "e.g., RTX 4080, 27\" 1440p OLED + secondary 1080p monitor"
+    validations:
+      required: false
   - type: markdown
     attributes:
       value: |
@@ -22,8 +46,3 @@ body:
       description: How would you like this to work?
     validations:
       required: true
-  - type: textarea
-    id: alternatives
-    attributes:
-      label: Alternatives considered
-      description: Any workarounds or other approaches you have thought about?
