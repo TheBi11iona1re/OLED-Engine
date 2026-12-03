@@ -87,11 +87,33 @@ BrowserMonitorDimEnabled(monIdx) {
 }
 ; Adds overlays for new browser windows and removes those of closed / minimized ones.
 ; Browsers on a monitor with dimming turned off, or outside the monitors chosen on the Browser tab, get no overlay.
+
+BrowserChromeDebugYandex(hwnd) {
+    static seen := Map()
+    if (WinGetProcessName(hwnd) != "browser.exe" || !DllCall("IsWindowVisible", "Ptr", hwnd, "Int")
+        || DllCall("GetWindowTextLengthW", "Ptr", hwnd, "Int") = 0) {
+        return
+    }
+    style := DllCall("GetWindowLongPtr", "Ptr", hwnd, "Int", -16, "Ptr") & 0xFFFFFFFF
+    exStyle := DllCall("GetWindowLongPtr", "Ptr", hwnd, "Int", -20, "Ptr") & 0xFFFFFFFF
+    owner := DllCall("GetWindow", "Ptr", hwnd, "UInt", 4, "Ptr")
+    WinGetPos(, , &w, &h, hwnd)
+    msg := "cls=" BrowserChromeClass(hwnd) " style=0x" Format("{:X}", style) " ex=0x" Format("{:X}", exStyle)
+        . " owner=" owner " size=" w "x" h " isMain=" (BrowserChromeIsMainWindow(hwnd) ? 1 : 0)
+        . " monAllowed=" (ZoneDimming.BrowserMonitorAllowed(GetWindowMonitorIndex(hwnd)) ? 1 : 0)
+    if seen.Has(hwnd "|" msg) {
+        return
+    }
+    seen[hwnd "|" msg] := 1
+    DebugLogEvent("Yandex window: " msg, "WARN")
+}
+
 BrowserChromeScan() {
     global BrowserOverlays, BrowserPreviewUntil
     found := Map()
     preview := (A_TickCount < BrowserPreviewUntil)     ; the Browser tab preview ignores the per-monitor Auto dim switch, but not the chosen monitors
     for hwnd in WinGetList() {
+        try BrowserChromeDebugYandex(hwnd)
         try {
             if BrowserChromeIsMainWindow(hwnd) {
                 winMon := GetWindowMonitorIndex(hwnd)
@@ -393,6 +415,12 @@ BrowserChromeRect(e) {
     if (e.proc = "") {
         try e.proc := WinGetProcessName(hwnd)
     }
+
+    if (e.proc = "browser.exe" && (!e.HasOwnProp("dbgKey") || e.dbgKey != sizeKey "|" off)) {
+        e.dbgKey := sizeKey "|" off
+        DebugLogEvent("Yandex toolbar: off=" off " measured=" e.off " class=" BrowserChromeClass(hwnd) " perBrowserH=" (ZoneDimming.PerBrowserHeightEnabled ? "on" : "off"), "WARN")
+    }
+
     feather := 0
     try feather := Round(ZoneDimming.ResolveFeather(e.proc) * scale)
     e.x := L
@@ -412,6 +440,7 @@ BrowserChromeRect(e) {
     BrowserChromeSetMode(e, feather != 0)
     return true
 }
+
 
 ; Shows / hides / moves one overlay and keeps it owned directly above its browser window
 BrowserChromePlace(e) {

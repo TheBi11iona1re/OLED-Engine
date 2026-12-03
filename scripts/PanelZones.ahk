@@ -134,6 +134,10 @@ class PanelZones {
                 , delay: PanelZones._Int(IniRead(ini, sec, "Delay", legacyDelay), 2, 0, 600)
                 , inv: PanelZones._Int(IniRead(ini, sec, "Invert", 0), 0, 0, 1) != 0
                 , pin: PanelZones._Int(IniRead(ini, sec, "Pin", 0), 0, 0, 1) != 0
+                , cb: PanelZones._Int(IniRead(ini, sec, "Client", 0), 0, 0, 1) != 0
+                , rw: PanelZones._Int(IniRead(ini, sec, "RefW", 0), 0, 0, 20000)
+                , rh: PanelZones._Int(IniRead(ini, sec, "RefH", 0), 0, 0, 20000)
+                , rdpi: PanelZones._Int(IniRead(ini, sec, "RefDpi", 0), 0, 0, 1000)
                 , offL: PanelZones._Int(IniRead(ini, sec, "OffL", 0), 0, 0, 5000)
                 , offT: PanelZones._Int(IniRead(ini, sec, "OffT", 0), 0, 0, 5000)
                 , offR: PanelZones._Int(IniRead(ini, sec, "OffR", 0), 0, 0, 5000)
@@ -213,6 +217,10 @@ class PanelZones {
             IniWrite(z.delay, ini, sec, "Delay")
             IniWrite(z.inv ? 1 : 0, ini, sec, "Invert")
             IniWrite(z.pin ? 1 : 0, ini, sec, "Pin")
+            IniWrite(z.cb ? 1 : 0, ini, sec, "Client")
+            IniWrite(z.rw, ini, sec, "RefW")
+            IniWrite(z.rh, ini, sec, "RefH")
+            IniWrite(z.rdpi, ini, sec, "RefDpi")
             IniWrite(z.offL, ini, sec, "OffL")
             IniWrite(z.offT, ini, sec, "OffT")
             IniWrite(z.offR, ini, sec, "OffR")
@@ -253,7 +261,7 @@ class PanelZones {
             }
             out.Push({ name: z.name, exe: z.exe, title: z.title, shape: z.shape, on: z.on, pts: pts
                 , gl: z.gl, gt: z.gt, gr: z.gr, gb: z.gb, hover: z.hover, delay: z.delay, dim: z.dim
-                , inv: z.inv, pin: z.pin, offL: z.offL, offT: z.offT, offR: z.offR, offB: z.offB
+                , inv: z.inv, pin: z.pin, cb: z.cb, rw: z.rw, rh: z.rh, rdpi: z.rdpi, offL: z.offL, offT: z.offT, offR: z.offR, offB: z.offB
                 , feL: z.feL, feT: z.feT, feR: z.feR, feB: z.feB })
         }
         return out
@@ -713,7 +721,7 @@ class PanelZones {
         }
         return { hwnd: hwnd, ov: ov, z: z, alpha: 0, af: 0.0, shownAlpha: -1, shown: false, last: 0, dirty: false
             , x: 0, y: 0, w: 1, h: 1, gx: 0, gy: 0, gw: 0, gh: 0
-            , key: "", winW: 0, winH: 0, rgnPending: true, hasRgn: false, abs: []
+            , key: "", sz: "", winW: 0, winH: 0, rgnPending: true, hasRgn: false, abs: []
             , per: per, hbm: 0, mdc: 0, obm: 0, mkey: "", built: false }
     }
 
@@ -740,25 +748,85 @@ class PanelZones {
         return { l: l, t: t, r: r, b: b }
     }
 
-    ; Converts the saved window-relative shape (fractions) into screen pixels for the window's current rect,
+    ; Content area of the window (no title bar / borders) in screen pixels; falls back to the frame rect.
+    ; New zones are saved relative to this, so they keep their place when the window goes windowed <-> fullscreen.
+    static _Basis(hwnd, rc) {
+        pt := Buffer(8, 0)
+        cr := Buffer(16, 0)
+        if (DllCall("GetClientRect", "Ptr", hwnd, "Ptr", cr, "Int") && DllCall("ClientToScreen", "Ptr", hwnd, "Ptr", pt, "Int")) {
+            cw := NumGet(cr, 8, "Int")
+            ch := NumGet(cr, 12, "Int")
+            if (cw >= 20 && ch >= 20) {
+                return { l: NumGet(pt, 0, "Int"), t: NumGet(pt, 4, "Int"), w: cw, h: ch }
+            }
+        }
+        return { l: rc.l, t: rc.t, w: rc.r - rc.l, h: rc.b - rc.t }
+    }
+
+    ; Content area in physical pixels, regardless of this thread's DPI awareness
+    static _PhysBasis(hwnd) {
+        oldCtx := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")
+        try {
+            rc := PanelZones._WinRect(hwnd)
+            return rc ? PanelZones._Basis(hwnd, rc) : 0
+        } finally {
+            if oldCtx {
+                DllCall("SetThreadDpiAwarenessContext", "Ptr", oldCtx, "Ptr")
+            }
+        }
+    }
+
+    static _WinDpi(hwnd) {
+        d := 0
+        try d := DllCall("user32\GetDpiForWindow", "Ptr", hwnd, "UInt")
+        return (d >= 48 && d <= 1000) ? d : 96
+    }
+
+    ; One axis of the saved shape. f = fractions along the axis (0..1) at draw time, ref = content size when drawn (px),
+    ; cur = content size now, org = where the content starts, k = DPI ratio (now / drawn).
+    ; Each outer edge of the shape keeps its pixel distance to the NEAREST window edge (left half -> left edge,
+    ; right half -> right edge), so sidebars / bars / panels keep their real size at any window size.
+    ; Points between the two edges are spread linearly, so freeform shapes stay in one piece.
+    static _AxisMap(f, ref, cur, org, k) {
+        lo := 1.0, hi := 0.0
+        for v in f {
+            lo := Min(lo, v), hi := Max(hi, v)
+        }
+        a := (lo <= 0.5) ? lo * ref * k : cur - (1 - lo) * ref * k
+        b := (hi <= 0.5) ? hi * ref * k : cur - (1 - hi) * ref * k
+        a := Max(0, Min(cur, a))
+        b := Max(a, Min(cur, b))
+        out := []
+        for v in f {
+            t := (hi - lo > 0.000001) ? (v - lo) / (hi - lo) : 0
+            out.Push(org + Round(a + t * (b - a)))
+        }
+        return out
+    }
+
+    ; Converts the saved window-relative shape into screen pixels for the window's current rect,
     ; then applies the zone's own Expand values (left / top / right / bottom, in pixels).
     ; Rectangles expand exactly. For freeform shapes, the points sitting on an outer edge (within 3 px) move outward.
     ; Edge-pinned rectangles take their position from the zone's window-edge offsets instead of the drawn points.
     static _Layout(e, rc) {
         w := rc.r - rc.l
         h := rc.b - rc.t
-        key := rc.l "," rc.t "," w "," h
+        z := e.z
+        bs := z.cb ? PanelZones._Basis(e.hwnd, rc) : { l: rc.l, t: rc.t, w: w, h: h }
+        dpi := (z.rw > 0) ? PanelZones._WinDpi(e.hwnd) : 0
+        key := rc.l "," rc.t "," w "," h "|" bs.l "," bs.t "," bs.w "," bs.h "|" dpi
         if (key = e.key) {
             return
         }
         e.key := key
         e.dirty := true
-        if (w != e.winW || h != e.winH) {
+        sz := w "x" h "|" bs.w "x" bs.h "|" dpi
+        if (sz != e.sz) {
+            e.sz := sz
             e.winW := w
             e.winH := h
             e.rgnPending := true
         }
-        z := e.z
         base := []
         if (z.pin && z.shape = "rect") {
             pl := rc.l + z.offL
@@ -766,9 +834,22 @@ class PanelZones {
             pr := Max(pl + 1, rc.r - z.offR)
             pb := Max(pt + 1, rc.b - z.offB)
             base := [[pl, pt], [pr, pt], [pr, pb], [pl, pb]]
-        } else {
+        } else if (z.rw > 0 && z.rh > 0) {
+            ; pixel-anchored (zones drawn with this version): keeps real sizes when the window changes
+            k := (z.rdpi > 0 && dpi > 0) ? dpi / z.rdpi : 1
+            fx := [], fy := []
             for p in z.pts {
-                base.Push([rc.l + Round(p[1] * w), rc.t + Round(p[2] * h)])
+                fx.Push(p[1]), fy.Push(p[2])
+            }
+            xs := PanelZones._AxisMap(fx, z.rw, bs.w, bs.l, k)
+            ys := PanelZones._AxisMap(fy, z.rh, bs.h, bs.t, k)
+            for i, p in z.pts {
+                base.Push([xs[i], ys[i]])
+            }
+        } else {
+            ; older zones without a reference size: purely proportional
+            for p in z.pts {
+                base.Push([bs.l + Round(p[1] * bs.w), bs.t + Round(p[2] * bs.h)])
             }
         }
         minX := 0x7FFFFFFF, minY := 0x7FFFFFFF, maxX := -0x7FFFFFFF, maxY := -0x7FFFFFFF
@@ -1217,6 +1298,15 @@ class PanelZones {
         }
         w := rc.r - rc.l
         h := rc.b - rc.t
+        bs := PanelZones._Basis(hwnd, rc)      ; zones are saved relative to the content area
+        bx := bs.l - rc.l
+        by := bs.t - rc.t
+        ; reference size of the content area in PHYSICAL pixels + the window's DPI: lets zones keep their pixel distance
+        ; to the nearest window edge when the window is maximized / fullscreened / resized later
+        pbs := PanelZones._PhysBasis(hwnd)
+        refW := pbs ? pbs.w : bs.w
+        refH := pbs ? pbs.h : bs.h
+        refDpi := PanelZones._WinDpi(hwnd)
 
         ov := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x08000000")    ; never takes focus, so it cannot cover the toolbar
         ov.BackColor := "202020"
@@ -1262,12 +1352,12 @@ class PanelZones {
                 zpts := []
                 local_ := []
                 for p in st.pts {
-                    zpts.Push([Max(0, Min(1, p[1] / w)), Max(0, Min(1, p[2] / h))])
+                    zpts.Push([Max(0, Min(1, (p[1] - bx) / bs.w)), Max(0, Min(1, (p[2] - by) / bs.h))])
                     local_.Push([p[1], p[2]])
                 }
             } else {
                 l := Min(st.x0, st.x1), r := Max(st.x0, st.x1), t := Min(st.y0, st.y1), b := Max(st.y0, st.y1)
-                zpts := [[l / w, t / h], [r / w, t / h], [r / w, b / h], [l / w, b / h]]
+                zpts := [[(l - bx) / bs.w, (t - by) / bs.h], [(r - bx) / bs.w, (t - by) / bs.h], [(r - bx) / bs.w, (b - by) / bs.h], [(l - bx) / bs.w, (b - by) / bs.h]]
                 local_ := [[l, t], [r, t], [r, b], [l, b]]
             }
             n := added.Length + 1
@@ -1291,7 +1381,7 @@ class PanelZones {
             }
             added.Push({ name: name, exe: exe, title: "", shape: st.free ? "free" : "rect", on: true, pts: zpts
                 , gl: 0, gt: 0, gr: 0, gb: 0, hover: true, delay: 2, dim: PanelZones.DimPct
-                , inv: !!chkInv.Value, pin: pin, offL: offL, offT: offT, offR: offR, offB: offB
+                , inv: !!chkInv.Value, pin: pin, cb: true, rw: refW, rh: refH, rdpi: refDpi, offL: offL, offT: offT, offR: offR, offB: offB
                 , feL: 0, feT: 0, feR: 0, feB: 0 })
             st.prev.Push({ pts: local_ })
             st.have := false
@@ -1645,8 +1735,6 @@ class PanelZones {
             StyleControlTheme(edt, dark)
             grow[def[1]] := edt
             growCtrls.Push(lbl, edt, ud)
-            RegisterTip(edt, "Pixels this zone is pushed outward on its " StrLower(def[2]) " edge (negative values shrink it). The change shows live on the window.")
-            PanelZones._Tip(lbl, "Expand the " StrLower(def[2]) " edge of the zone by this many pixels (negative = shrink).")
             edt.OnEvent("Change", ObjBindMethod(PanelZones, "_OnGrow", def[1]))
         }
         tFea := g.AddText("x" lay.ix " y510 w" lay.iw " +0x100", "Feather edges (px)  -  per zone, per edge. Positive = soft outside, negative = soft inside")
@@ -1662,8 +1750,6 @@ class PanelZones {
             StyleControlTheme(fedt, dark)
             feaE[def[1]] := fedt
             feaCtrls.Push(flbl, fedt, fud)
-            RegisterTip(fedt, "Feather of the " StrLower(def[2]) " edge of THIS zone, in pixels. Positive: the dim fades out smoothly outside the zone's edge. Negative: the dim fades in smoothly inside the zone's edge. 0 = sharp edge.")
-            PanelZones._Tip(flbl, "Feather the " StrLower(def[2]) " edge of this zone (positive = outward, negative = inward, 0 = sharp).")
             fedt.OnEvent("Change", ObjBindMethod(PanelZones, "_OnFeather", def[1]))
         }
         PanelZones._Tip(tFea, "Feather softens the edges of the selected rectangle zone. Every zone and every side has its own value; negative values soften inward. Not available for freeform or inverted zones.")
@@ -1680,8 +1766,6 @@ class PanelZones {
             StyleControlTheme(oedt, dark)
             offE[def[1]] := oedt
             offCtrls.Push(olbl, oedt, oud)
-            RegisterTip(oedt, "Distance in pixels from the window's " StrLower(def[2]) " edge to this zone's " StrLower(def[2]) " edge. The change shows live on the window.")
-            PanelZones._Tip(olbl, "Pinned rectangle: distance from the window's " StrLower(def[2]) " edge, in pixels. Only used when Pin is ticked.")
             oedt.OnEvent("Change", ObjBindMethod(PanelZones, "_OnOff", def[1]))
         }
         StyleControlTheme(chkInv, dark)
@@ -1723,7 +1807,7 @@ class PanelZones {
         tip(picApp, "Icon of the selected app.")
         tip(ddlApp, "The app you are editing. An app is a program (for example chrome.exe). Every app has its own zones, fade speed and monitor setting.")
         tip(chkAppOn, "App on = this app's zones are active. Untick it to pause ALL zones of this app at once without deleting them. Each zone also has its own tick box in the table.")
-        tip(lv, "The zones of the selected app. Tick = zone active. Click a row to edit it below. Columns: Shape (Pinned = placed by window-edge offsets, inv = inverted), Dim, Expand and Feather (pixels Left/Right/Top/Bottom; feather is Off for freeform / inverted zones), Hover (seconds before the dim returns, or Off). The table only scrolls vertically.")
+        PanelZones._HookHeaderTips(lv)    ; tooltips only on the table headers, not on the app / zone rows
         tip(btnAdd, "Click an app window to isolate it, then draw rectangles or freeform shapes over the static areas. Add several zones, or press Another App... to continue with a different window.")
         tip(btnDel, "Removes the selected zone. If it was the app's last zone, the app is removed as well.")
         tip(btnDelApp, "Removes the selected app and all of its zones (asks first when it has several).")
@@ -1840,6 +1924,81 @@ class PanelZones {
                 ctl["picApp"].Value := "*icon3 *w22 *h22 " A_WinDir "\System32\shell32.dll"
             }
             PanelZones._IconShown := path
+        }
+    }
+
+    ; ---- table header tooltips (only the column headers show one; rows show nothing) ----
+    static _HdrHooked := false
+    static _HdrLast   := -1
+    static _HdrFn     := ""
+    static _HdrTimer  := ""
+
+    static _HookHeaderTips(lv) {
+        PanelZones._HdrLast := -1
+        if !PanelZones._HdrHooked {
+            PanelZones._HdrHooked := true
+            PanelZones._HdrFn := ObjBindMethod(PanelZones, "_OnHdrMove")
+            PanelZones._HdrTimer := ObjBindMethod(PanelZones, "_HdrCheck")
+            OnMessage(0x200, PanelZones._HdrFn)    ; WM_MOUSEMOVE
+        }
+    }
+
+    static _HdrHwnd() {
+        lv := PanelZones._Ctl.Has("lv") ? PanelZones._Ctl["lv"] : ""
+        if !IsObject(lv) {
+            return 0
+        }
+        return DllCall("SendMessage", "Ptr", lv.Hwnd, "UInt", 0x101F, "Ptr", 0, "Ptr", 0, "Ptr")    ; LVM_GETHEADER
+    }
+
+    static _HdrHide() {
+        if (PanelZones._HdrLast != -1) {
+            PanelZones._HdrLast := -1
+            ToolTip(, , , 6)
+        }
+        if IsObject(PanelZones._HdrTimer) {
+            SetTimer(PanelZones._HdrTimer, 0)
+        }
+    }
+
+    static _OnHdrMove(wParam, lParam, msg, hwnd) {
+        try {
+            hdr := PanelZones._HdrHwnd()
+            if (!hdr || hwnd != hdr) {
+                return
+            }
+            pt := Buffer(16, 0)
+            DllCall("GetCursorPos", "Ptr", pt)
+            DllCall("ScreenToClient", "Ptr", hdr, "Ptr", pt)
+            idx := DllCall("SendMessage", "Ptr", hdr, "UInt", 0x1206, "Ptr", 0, "Ptr", pt, "Ptr")    ; HDM_HITTEST
+            idx := (idx << 32) >> 32    ; sign-extend: -1 = not on a column
+            if (idx = PanelZones._HdrLast) {
+                return
+            }
+            tips := [
+                "Zone: the app (top level) or the zone (indented). Tick a zone to switch it on or off.",
+                "Shape: Rect or Free. Pinned = placed by window-edge offsets, inv = inverted (dims everything except the zone).",
+                "Dim: how dark the zone gets (100% = pure black).",
+                "Expand: pixels each edge is pushed outward, in the order Left / Right / Top / Bottom (negative = shrink).",
+                "Feather: soft edge in pixels, in the order Left / Right / Top / Bottom. Positive = soft outside, negative = soft inside, Off for freeform / inverted zones.",
+                "Hover: seconds the dim stays away after the mouse leaves the zone, or Off."
+            ]
+            if (idx < 0 || idx >= tips.Length) {
+                PanelZones._HdrHide()
+                return
+            }
+            PanelZones._HdrLast := idx
+            ToolTip(tips[idx + 1], , , 6)
+            SetTimer(PanelZones._HdrTimer, 120)
+        }
+    }
+
+    static _HdrCheck() {
+        hdr := PanelZones._HdrHwnd()
+        ctl := 0
+        try MouseGetPos(, , , &ctl, 2)
+        if (!hdr || ctl != hdr) {
+            PanelZones._HdrHide()
         }
     }
 
@@ -2429,15 +2588,21 @@ class PanelZones {
             return
         }
         rc := 0
+        hwndUsed := 0
+        bsTmp := 0
         oldCtx := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")
         try {
             for hwnd in WinGetList("ahk_exe " z.exe) {
                 if PanelZones._IsMainWindow(hwnd, z) {
                     rc := PanelZones._WinRect(hwnd)
                     if rc {
+                        hwndUsed := hwnd
                         break
                     }
                 }
+            }
+            if rc {
+                bsTmp := z.cb ? PanelZones._Basis(hwndUsed, rc) : 0    ; measured while still physical-pixel aware
             }
         } finally {
             if oldCtx {
@@ -2447,17 +2612,17 @@ class PanelZones {
         if !rc {
             return
         }
-        w := rc.r - rc.l
-        h := rc.b - rc.t
+        bs := IsObject(bsTmp) ? bsTmp : { l: rc.l, t: rc.t, w: rc.r - rc.l, h: rc.b - rc.t }
         minX := 1, minY := 1, maxX := 0, maxY := 0
         for p in z.pts {
             minX := Min(minX, p[1]), maxX := Max(maxX, p[1])
             minY := Min(minY, p[2]), maxY := Max(maxY, p[2])
         }
-        z.offL := Max(0, Min(5000, Round(minX * w)))
-        z.offT := Max(0, Min(5000, Round(minY * h)))
-        z.offR := Max(0, Min(5000, Round((1 - maxX) * w)))
-        z.offB := Max(0, Min(5000, Round((1 - maxY) * h)))
+        ; the drawn fractions are of the content area; the pinned offsets are measured from the window frame
+        z.offL := Max(0, Min(5000, Round(bs.l - rc.l + minX * bs.w)))
+        z.offT := Max(0, Min(5000, Round(bs.t - rc.t + minY * bs.h)))
+        z.offR := Max(0, Min(5000, Round(rc.r - (bs.l + maxX * bs.w))))
+        z.offB := Max(0, Min(5000, Round(rc.b - (bs.t + maxY * bs.h))))
     }
 
     static _OnHover() {

@@ -148,7 +148,7 @@ BrowserPreviewFadeMs := 350
 ; ==============================================================================
 ; [1] MONITOR 1 (PRIMARY DISPLAY) & INTERFACE
 ; ==============================================================================
-Primary_Auto_Enabled          := false        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
+Primary_Auto_Enabled          := true        ; [true / false] Enable automatic Monitor 1 idle dim / blackout
 OLED_HDR_SDR_Mode_Enabled     := true        ; [true / false] true = Separate HDR & SDR profiles, false = Unified profile
 Active_HDR_Mode               := false        ; [true / false] Tracks / sets Monitor 1 HDR vs SDR display output state
 Comp_Game_Auto_SDR_Enabled    := true        ; [true / false] Switch Monitor 1 to SDR when a competitive game starts
@@ -163,9 +163,9 @@ Debug_Log_Path                := ""        ; [File path] Custom log file path (b
 Sound_Volume_Step             := 1        ; 0, 1, 2, 3 (4 click positions total)
 UI_Custom_Color               := "540300"        ; [Blank or RRGGBB hex] Custom background color for the menu / Settings UI (blank = plain Dark or Light mode)
 UI_Accent_Mode                := "custom"        ; ["windows" / "custom"] windows = follow the Windows accent color
-UI_Backdrop                   := "none"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
+UI_Backdrop                   := "micaalt"        ; ["none" / "mica" / "micaalt" / "acrylic"] Windows 11 (22H2+) window material for the menu / Settings UI. While it is on, the window background comes from the material and the custom background color is not used.
 UI_Accent_Color               := "00C4C4"        ; [RRGGBB hex] used when UI_Accent_Mode is "custom"
-OLED_Refresh_Reminder_Enabled := false        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
+OLED_Refresh_Reminder_Enabled := true        ; [true / false] Optional toggle for manual OSD pixel refresh reminders
 OLED_Refresh_Reminder_Days    := 7        ; [Days] Days part of reminder interval
 OLED_Refresh_Reminder_Hours   := 0        ; [Hours] Hours part of reminder interval
 OLED_Refresh_Reminder_Minutes := 0        ; [Minutes 0-59] Minutes part of reminder interval
@@ -178,7 +178,7 @@ Wake_Sound_Enabled            := false        ; [true / false] Play a sound when
 Dim_Sound_Name                := "Gentle Bell"        ; [Sound name, same list as above] Sound played on dim / blackout
 Wake_Sound_Name               := "Calm Rise"        ; [Sound name, same list as above] Sound played on wake
 ; --- Monitor 1 SDR / Unified Idle Delays ---
-Primary_SDR_Desktop_Sec       := 18        ; [Seconds] Monitor 1 idle delay on Desktop
+Primary_SDR_Desktop_Sec       := 23        ; [Seconds] Monitor 1 idle delay on Desktop
 Primary_SDR_Normal_Sec        := 35        ; [Seconds] Monitor 1 idle delay in Standard Games
 Primary_SDR_Comp_Sec          := 60        ; [Seconds] Monitor 1 idle delay in Competitive Games
 Primary_SDR_Paused_Sec        := 10        ; [Seconds] Monitor 1 idle delay when a Video is PAUSED
@@ -193,13 +193,13 @@ Primary_HDR_Paused_Sec        := 10        ; [Seconds] Monitor 1 idle delay when
 ; [2] ADDITIONAL MONITORS (PER-MONITOR DELAYS, DIM LEVELS & HDR PROFILES)
 ; ==============================================================================
 ; --- Monitor 2 ---
-Extra_Auto_Enabled            := false        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
+Extra_Auto_Enabled            := true        ; [true / false] Enable automatic idle dim / blackout on Monitor 2
 Extra_HDR_SDR_Mode_Enabled    := false        ; [true / false] true = Separate HDR & SDR profiles (when HDR supported), false = Unified
 Extra_Comp_Game_Auto_SDR      := false        ; [true / false] Switch Monitor 2 to SDR when a competitive game starts
 Extra_Dim_Percent             := 73        ; [Percent 0-100] Monitor 2 SDR / Unified dim level (100 = pure #000000 blackout)
 Extra_HDR_Dim_Percent         := 73        ; [Percent 0-100] Monitor 2 HDR dim level (100 = pure #000000 blackout)
 Extra_Fade_Ms                 := 653        ; [Milliseconds] Smooth fade speed for Monitor 2 (0 = instant)
-Extra_SDR_Desktop_Sec         := 5        ; [Seconds] Monitor 2 SDR idle delay on Desktop
+Extra_SDR_Desktop_Sec         := 15        ; [Seconds] Monitor 2 SDR idle delay on Desktop
 Extra_SDR_Normal_Sec          := 13        ; [Seconds] Monitor 2 SDR idle delay in Standard Games
 Extra_SDR_Comp_Sec            := 8        ; [Seconds] Monitor 2 SDR idle delay in Competitive Games
 Extra_SDR_Paused_Sec          := 10        ; [Seconds] Monitor 2 SDR idle delay when a Video is PAUSED
@@ -210,7 +210,7 @@ Extra_HDR_Paused_Sec          := 10        ; [Seconds] Monitor 2 HDR idle delay 
 Extra_Game_Carryover_Enabled  := true        ; [true / false] true = Monitors 2-5 use their Game delays while a game runs on ANOTHER monitor (their Live Status says so); false = every monitor only uses its own window
 
 ; --- Monitor 3 ---
-Mon3_Auto_Enabled             := false        
+Mon3_Auto_Enabled             := true        
 Mon3_HDR_SDR_Mode_Enabled     := false        
 Mon3_Comp_Game_Auto_SDR       := false        
 Mon3_Dim_Percent              := 73        
@@ -226,7 +226,7 @@ Mon3_HDR_Comp_Sec             := 5
 Mon3_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 4 ---
-Mon4_Auto_Enabled             := false        
+Mon4_Auto_Enabled             := true        
 Mon4_HDR_SDR_Mode_Enabled     := false        
 Mon4_Comp_Game_Auto_SDR       := false        
 Mon4_Dim_Percent              := 73        
@@ -242,7 +242,7 @@ Mon4_HDR_Comp_Sec             := 5
 Mon4_HDR_Paused_Sec           := 10        
 
 ; --- Monitor 5 ---
-Mon5_Auto_Enabled             := false        
+Mon5_Auto_Enabled             := true        
 Mon5_HDR_SDR_Mode_Enabled     := false        
 Mon5_Comp_Game_Auto_SDR       := false        
 Mon5_Dim_Percent              := 73        
@@ -260,12 +260,12 @@ Mon5_HDR_Paused_Sec           := 10
 ; ==============================================================================
 ; [3] DESKTOP ICONS, CURSOR & STARTUP
 ; ==============================================================================
-Desktop_Hide_Enabled          := false        ; [true / false] Hide desktop icons on idle
-Cursor_Hide_Enabled           := false        ; [true / false] Hide the mouse cursor on idle
+Desktop_Hide_Enabled          := true        ; [true / false] Hide desktop icons on idle
+Cursor_Hide_Enabled           := true        ; [true / false] Hide the mouse cursor on idle
 Desktop_Idle_Sec              := 3        ; [Seconds] Idle delay before hiding cursor & fading desktop icons
 Icon_Fade_Ms                  := 892        ; [Milliseconds] Smooth fade speed for desktop icons (0 = instant)
-Start_With_Windows            := false        ; [true / false] Launch automatically when signing in to Windows
-Start_Minimized               := false        ; [true / false] Start silently in the system tray without opening Settings
+Start_With_Windows            := true        ; [true / false] Launch automatically when signing in to Windows
+Start_Minimized               := true        ; [true / false] Start silently in the system tray without opening Settings
 Hide_Tray_Icon                := false        ; [true / false] Hide the tray icon. Open Settings with its hotkey (default Left Ctrl+Left Alt+S) instead
 
 ; ==============================================================================
@@ -1961,9 +1961,9 @@ GetLiveStatusParts(monIdx, isPrimary) {
         modeTxt := ""
         try {
             if IsWindowFullscreenOnMonitor(snap.hwnd, monIdx) {
-                modeTxt := "fullscreen"
+                modeTxt := "Fullscreen"
             } else if IsWindowMaximizedOnMonitor(snap.hwnd, monIdx) {
-                modeTxt := "maximized"
+                modeTxt := "Maximized"
             }
         }
         appTxt := " · " LiveAppName(snap.exe) (modeTxt != "" ? " (" modeTxt ")" : "")

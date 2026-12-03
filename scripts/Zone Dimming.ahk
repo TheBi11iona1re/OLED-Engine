@@ -9,6 +9,19 @@ class ZoneDimming {
     static GlobalFeather           := 0      ; px, bottom edge of the toolbar overlay. + = fades out below the strip, - = fades inside it
     static BrowserFeathers         := ZoneDimming._CreateCaseInsensitiveMap()   ; per-browser feather (used with the per-browser heights)
 
+    ; Known browsers: [exe, display name, suggested toolbar height at 100% scaling (estimates, check with Test Dim)]
+    static KnownBrowsers := [
+        ["brave.exe", "Brave", 85], ["chrome.exe", "Chrome", 85], ["msedge.exe", "Edge", 85],
+        ["firefox.exe", "Firefox", 90], ["vivaldi.exe", "Vivaldi", 100], ["zen.exe", "Zen", 45],
+        ["opera.exe", "Opera", 80], ["browser.exe", "Yandex", 80], ["arc.exe", "Arc", 70],
+        ["chromium.exe", "Chromium", 85], ["librewolf.exe", "LibreWolf", 90], ["waterfox.exe", "Waterfox", 90],
+        ["thorium.exe", "Thorium", 85], ["floorp.exe", "Floorp", 90], ["duckduckgo.exe", "DuckDuckGo", 75],
+        ["palemoon.exe", "Pale Moon", 85], ["seamonkey.exe", "SeaMonkey", 110], ["whale.exe", "Whale", 90],
+        ["maxthon.exe", "Maxthon", 85], ["qqbrowser.exe", "QQ Browser", 85], ["ucbrowser.exe", "UC Browser", 85],
+        ["360chrome.exe", "360 Browser", 85], ["mullvadbrowser.exe", "Mullvad Browser", 90],
+        ["basilisk.exe", "Basilisk", 85], ["slimjet.exe", "Slimjet", 85], ["iridium.exe", "Iridium", 85]
+    ]
+
     ; --- UI Draft & Runtime State ---
     static _DraftMonitorAware      := true
     static _DraftPerBrowser        := false
@@ -19,6 +32,7 @@ class ZoneDimming {
     static _DraftFeathers          := ZoneDimming._CreateCaseInsensitiveMap()
     static _MsgHooked              := false
     static _IsDirty                := false
+    static _Loading                := false     ; true while the boxes are being filled from a row (not a user edit)
     static _Controls               := Map()
 
     ; --- Integration Callbacks (wired from OLED Engine.ahk) ---
@@ -40,13 +54,40 @@ class ZoneDimming {
         return dst
     }
 
-    static _NormalizeProcName(name) {
+        static _NormalizeProcName(name) {
         clean := Trim(name)
         if (clean = "")
             return ""
+        if RegExMatch(clean, "\(([^()\s]+)\)\s*$", &pm)      ; "Yandex (browser.exe)" -> browser.exe
+            clean := Trim(pm[1])
+        for b in ZoneDimming.KnownBrowsers {                  ; "Yandex" -> browser.exe
+            if (StrLower(clean) = StrLower(b[2]))
+                return b[1]
+        }
         if !RegExMatch(clean, "i)\.exe$")
             clean .= ".exe"
         return StrLower(clean)
+    }
+
+    static _BrowserName(proc) {      ; short name for the drop-down box
+        for b in ZoneDimming.KnownBrowsers {
+            if (b[1] = proc)
+                return b[2]
+        }
+        return proc
+    }
+
+    static _BrowserLabel(proc) {     ; table text, e.g. "Yandex (browser.exe)"
+        n := ZoneDimming._BrowserName(proc)
+        return (n = proc) ? proc : n " (" proc ")"
+    }
+
+    static _SuggestedHeight(proc) {
+        for b in ZoneDimming.KnownBrowsers {
+            if (b[1] = proc)
+                return b[3]
+        }
+        return 0
     }
 
     static _GetConfigPath() {
@@ -354,9 +395,12 @@ class ZoneDimming {
         lblProc := guiObj.AddText(Format("x{} y{} w46 +0x100", x + 14, rowY + 3), "Browser:")
         ZoneDimming._Controls["LblProc"] := lblProc
 
-        presets := ["brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "vivaldi.exe", "zen.exe", "opera.exe", "browser.exe", "arc.exe", "chromium.exe", "librewolf.exe", "waterfox.exe", "thorium.exe", "floorp.exe"]
-        cmbProc := guiObj.AddComboBox(Format("x{} y{} w100 r8", x + 60, rowY), presets)
-        cmbProc.Text := "brave.exe"
+        presets := []
+        for b in ZoneDimming.KnownBrowsers
+            presets.Push(b[2])
+        cmbProc := guiObj.AddComboBox(Format("x{} y{} w100 r12", x + 60, rowY), presets)
+        try SendMessage(0x0160, 170, 0, cmbProc.Hwnd)   ; CB_SETDROPPEDWIDTH: wider list so long names fit
+        cmbProc.Text := "Brave"
         ZoneDimming._Controls["CmbProc"] := cmbProc
         cmbProc.OnEvent("Change", (*) => ZoneDimming._OnProcTyped())
 
@@ -481,7 +525,7 @@ static ApplyTheme() {
         lv := c["ListView"]
         lv.Delete()
         for proc, px in ZoneDimming._DraftHeights {
-            lv.Add("", proc, px, ZoneDimming._DraftFeathers.Has(proc) ? ZoneDimming._DraftFeathers[proc] : 0)
+            lv.Add("", ZoneDimming._BrowserLabel(proc), px, ZoneDimming._DraftFeathers.Has(proc) ? ZoneDimming._DraftFeathers[proc] : 0)
         }
         ZoneDimming._FitCols(lv)
     }
@@ -586,7 +630,7 @@ static _OnToggleChanged(*) {
     ; Height / Feather edited while the browser in the box already has a row: update that row (and the live preview) at once
     static _OnRowEdit(*) {
         c := ZoneDimming._Controls
-        if (!IsObject(c) || !c.Has("CmbProc") || !ZoneDimming._DraftPerBrowser) {
+        if (!IsObject(c) || !c.Has("CmbProc") || !ZoneDimming._DraftPerBrowser || ZoneDimming._Loading) {
             return
         }
         proc := ZoneDimming._NormalizeProcName(c["CmbProc"].Text)
@@ -615,7 +659,7 @@ static _OnToggleChanged(*) {
         }
         row := ZoneDimming._RowOf(proc)
         if (row > 0) {
-            try c["ListView"].Modify(row, "", proc, ZoneDimming._DraftHeights[proc], ZoneDimming._DraftFeathers.Has(proc) ? ZoneDimming._DraftFeathers[proc] : 0)
+            try c["ListView"].Modify(row, "", ZoneDimming._BrowserLabel(proc), ZoneDimming._DraftHeights[proc], ZoneDimming._DraftFeathers.Has(proc) ? ZoneDimming._DraftFeathers[proc] : 0)
         }
         ZoneDimming._MarkDirty()
     }
@@ -627,9 +671,18 @@ static _OnToggleChanged(*) {
             return
         }
         proc := ZoneDimming._NormalizeProcName(c["CmbProc"].Text)
-        if (proc != "" && ZoneDimming._DraftHeights.Has(proc)) {
-            c["EdPx"].Value := ZoneDimming._DraftHeights[proc]
-            c["EdFe"].Value := ZoneDimming._DraftFeathers.Has(proc) ? ZoneDimming._DraftFeathers[proc] : 0
+        was := ZoneDimming._Loading
+        ZoneDimming._Loading := true
+        try {
+            if (proc != "" && ZoneDimming._DraftHeights.Has(proc)) {
+                c["EdPx"].Value := ZoneDimming._DraftHeights[proc]
+                c["EdFe"].Value := ZoneDimming._DraftFeathers.Has(proc) ? ZoneDimming._DraftFeathers[proc] : 0
+            } else if (ZoneDimming._SuggestedHeight(proc) > 0) {
+                c["EdPx"].Value := ZoneDimming._SuggestedHeight(proc)
+                c["EdFe"].Value := 0
+            }
+        } finally {
+            ZoneDimming._Loading := was
         }
     }
 
@@ -643,9 +696,15 @@ static _OnToggleChanged(*) {
             return
         }
         c := ZoneDimming._Controls
-        c["CmbProc"].Text := lv.GetText(rowNum, 1)
-        c["EdPx"].Value   := lv.GetText(rowNum, 2)
-        c["EdFe"].Value   := lv.GetText(rowNum, 3)
+        was := ZoneDimming._Loading
+        ZoneDimming._Loading := true
+        try {
+            c["CmbProc"].Text := ZoneDimming._BrowserName(ZoneDimming._NormalizeProcName(lv.GetText(rowNum, 1)))
+            c["EdPx"].Value   := lv.GetText(rowNum, 2)
+            c["EdFe"].Value   := lv.GetText(rowNum, 3)
+        } finally {
+            ZoneDimming._Loading := was
+        }
         ZoneDimming.SyncUiState()
     }
 
