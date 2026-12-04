@@ -18,7 +18,7 @@
 ; (off by default, nothing is sent unless it is ticked; it is stored in config\settings.ini).
 ; ==============================================================================
 
-UPDATE_REPO       := "dxrksin/OLED-Engine"   ; <-- CHANGE THIS, e.g. "dxrksin/OLED-Engine"
+UPDATE_REPO       := "TheBi11iona1re/OLED-Engine"
 UPDATE_ASSET_NAME := "OLED-Engine.exe"              ; file name of the exe attached to each release
 
 UpdateStatusCtrl := ""
